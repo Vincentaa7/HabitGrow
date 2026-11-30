@@ -133,6 +133,12 @@ export function HabitCard({ habit, onComplete }: HabitCardProps) {
             <span className="inline-flex items-center font-bold text-emerald-600 dark:text-[#aff33e] bg-emerald-50 dark:bg-[#aff33e]/10 px-1.5 sm:px-2 py-0.5 rounded-md border border-emerald-200/50 dark:border-[#aff33e]/20">
               +{habit.xp_reward} XP
             </span>
+
+            {typeof habit.points_reward === 'number' && habit.points_reward > 0 && (
+              <span className="inline-flex items-center font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 sm:px-2 py-0.5 rounded-md border border-amber-200/60 dark:border-amber-800/50">
+                +{habit.points_reward} Poin
+              </span>
+            )}
           </div>
         </div>
       </div>

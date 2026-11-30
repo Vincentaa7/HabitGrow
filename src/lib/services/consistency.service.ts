@@ -3,6 +3,7 @@ import { SupabaseClient } from '@supabase/supabase-js';
 import { calculateOverallConsistency } from '../algorithms/consistency';
 import { isHabitScheduledOnDate, toDateString, parseDateString } from '../algorithms/schedule';
 import { calculateTreeHealth, calculateTreeStage } from '../algorithms/tree';
+import { getAdminWriteClient } from '@/lib/supabase/admin';
 import { Habit, HabitSchedule } from '@/types/database';
 
 export class ConsistencyService {
@@ -132,8 +133,10 @@ export class ConsistencyService {
         .eq('user_id', userId),
     ]);
 
+    const adminDb = getAdminWriteClient(supabase);
+
     if (habitsError || !habitsData || habitsData.length === 0) {
-      await supabase.from('user_trees').upsert({
+      await adminDb.from('user_trees').upsert({
         user_id: userId,
         stage: 'Seed',
         health: 100,
@@ -145,8 +148,8 @@ export class ConsistencyService {
 
     const result = this.computeConsistencyFromData(habitsData, completionsData || [], evalDate);
 
-    // 2. Update user_trees
-    await supabase.from('user_trees').upsert({
+    // 2. Update user_trees via privileged server client
+    await adminDb.from('user_trees').upsert({
       user_id: userId,
       stage: result.treeStage,
       health: result.health,

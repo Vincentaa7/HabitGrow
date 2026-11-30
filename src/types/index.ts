@@ -27,6 +27,14 @@ export interface TodayHabitItem {
   today_completion_id?: string;
   current_streak: number;
   xp_reward: number;
+  points_reward?: number;
+}
+
+export interface FreezeNotificationBannerData {
+  id: string;
+  title: string;
+  message: string;
+  created_at: string;
 }
 
 export interface DashboardSummary {
@@ -43,6 +51,7 @@ export interface DashboardSummary {
   user_level: {
     level: number;
     total_xp: number;
+    points: number;
     current_level_xp: number;
     next_level_xp: number;
     progress_percentage: number;
@@ -50,6 +59,10 @@ export interface DashboardSummary {
   streak: {
     current_streak: number;
     longest_streak: number;
+    freeze_count: number;
+    max_freezes: number;
+    is_frozen_yesterday: boolean;
+    last_frozen_date: string | null;
   };
   tree: {
     stage: 'Seed' | 'Sprout' | 'Young Tree' | 'Healthy Tree' | 'Mature Tree';
@@ -65,6 +78,7 @@ export interface DashboardSummary {
     icon: string;
     unlocked_at: string;
   }>;
+  freeze_notification?: FreezeNotificationBannerData | null;
   at_risk_habits?: HabitRiskPrediction[];
 }
 

@@ -12,6 +12,9 @@ export type ActivityType =
   | 'XP_EARNED'
   | 'LEVEL_UP'
   | 'STREAK_INCREASED'
+  | 'STREAK_FROZEN'
+  | 'STARTER_FREEZE_GRANTED'
+  | 'SHOP_PURCHASE'
   | 'TREE_GREW'
   | 'ACHIEVEMENT_UNLOCKED';
 
@@ -99,6 +102,7 @@ export interface UserLevel {
   user_id: string;
   level: number;
   total_xp: number;
+  points?: number;
   updated_at: string;
 }
 
@@ -109,6 +113,8 @@ export interface UserStreak {
   current_streak: number;
   longest_streak: number;
   last_completed_date: string | null;
+  freeze_count?: number;
+  last_frozen_date?: string | null;
   updated_at: string;
 }
 

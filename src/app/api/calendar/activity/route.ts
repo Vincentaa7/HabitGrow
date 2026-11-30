@@ -32,8 +32,8 @@ export async function GET(request: Request) {
     const startDateStr = `${selectedYear}-01-01`;
     const endDateStr = `${selectedYear}-12-31`;
 
-    // 1. Fetch completions for the user in this year and the earliest completion date to determine available years
-    const [compRes, earliestCompRes] = await Promise.all([
+    // 1. Fetch completions, earliest completion date, and frozen dates (from activity_logs) in parallel
+    const [compRes, earliestCompRes, frozenLogsRes] = await Promise.all([
       supabase
         .from('habit_completions')
         .select('id, habit_id, date, xp_earned, completed_at')
@@ -48,11 +48,26 @@ export async function GET(request: Request) {
         .order('date', { ascending: true })
         .limit(1)
         .maybeSingle(),
+      supabase
+        .from('activity_logs')
+        .select('metadata')
+        .eq('user_id', user.id)
+        .eq('activity_type', 'STREAK_FROZEN'),
     ]);
 
     if (compRes.error) {
       throw new Error(compRes.error.message);
     }
+
+    const frozenDatesSet = new Set<string>();
+    (frozenLogsRes.data || []).forEach((row) => {
+      const meta = row.metadata as { frozen_date?: string } | null;
+      const d = meta?.frozen_date;
+      if (d && d >= startDateStr && d <= endDateStr) {
+        frozenDatesSet.add(d);
+      }
+    });
+    const frozenDates = Array.from(frozenDatesSet).sort();
 
     const completions = compRes.data || [];
     const earliestDate = earliestCompRes.data?.date;
@@ -117,6 +132,8 @@ export async function GET(request: Request) {
         if (tempStreak > maxStreakInYear) {
           maxStreakInYear = tempStreak;
         }
+      } else if (frozenDatesSet.has(dStr)) {
+        // Frozen day bridges streak continuity without adding +1
       } else {
         tempStreak = 0;
       }
@@ -132,6 +149,7 @@ export async function GET(request: Request) {
         activeDaysCount,
         maxStreakInYear,
         activities,
+        frozenDates,
         availableYears,
       },
     });

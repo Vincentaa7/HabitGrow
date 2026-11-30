@@ -31,6 +31,9 @@ import {
   ExternalLink,
   ChevronRight,
   Sparkles,
+  Snowflake,
+  Shield,
+  X,
 } from 'lucide-react';
 
 type FilterType = 'all' | 'pending' | 'completed';
@@ -85,7 +88,23 @@ export default function DashboardPage() {
     refetchOnWindowFocus: false,
   });
 
-  // 3. Complete Habit Mutation with Instant 0ms Optimistic UI & Direct Server-Result Sync
+  // 3. Dismiss Streak Freeze Notification Banner
+  const dismissFreezeMutation = useMutation({
+    mutationFn: async () => {
+      await fetch('/api/notifications/freeze-read', { method: 'POST' });
+    },
+    onMutate: async () => {
+      const prev = queryClient.getQueryData<DashboardSummary>(['dashboard-summary']);
+      if (prev) {
+        queryClient.setQueryData<DashboardSummary>(['dashboard-summary'], {
+          ...prev,
+          freeze_notification: null,
+        });
+      }
+    },
+  });
+
+  // 4. Complete Habit Mutation with Instant 0ms Optimistic UI & Direct Server-Result Sync
   const completeMutation = useMutation({
     mutationFn: async (habitId: string) => {
       const localDate = toDateString(new Date());
@@ -105,6 +124,7 @@ export default function DashboardPage() {
       if (previousSummary) {
         const targetHabit = previousSummary.today_habits.find((h) => h.id === habitId);
         const xpEarned = targetHabit?.xp_reward || 10;
+        const pointsEarned = targetHabit?.points_reward ?? 10;
         const alreadyCompletedTodayCount = previousSummary.today_habits.filter(
           (h) => h.is_completed_today
         ).length;
@@ -127,10 +147,12 @@ export default function DashboardPage() {
             ...previousSummary.streak,
             current_streak: newCurrentStreak,
             longest_streak: Math.max(previousSummary.streak.longest_streak, newCurrentStreak),
+            is_frozen_yesterday: false,
           },
           user_level: {
             ...previousSummary.user_level,
             total_xp: previousSummary.user_level.total_xp + xpEarned,
+            points: (previousSummary.user_level.points ?? 0) + pointsEarned,
           },
           today_habits: previousSummary.today_habits.map((h) =>
             h.id === habitId ? { ...h, is_completed_today: true } : h
@@ -150,13 +172,17 @@ export default function DashboardPage() {
         queryClient.setQueryData<DashboardSummary>(['dashboard-summary'], {
           ...currentSummary,
           streak: {
+            ...currentSummary.streak,
             current_streak: result.currentStreak,
             longest_streak: result.longestStreak,
+            freeze_count: result.freezeCount ?? currentSummary.streak.freeze_count,
+            is_frozen_yesterday: result.isFrozenYesterday ?? false,
           },
           user_level: {
             ...currentSummary.user_level,
             level: result.level,
             total_xp: result.totalXp,
+            points: result.totalPoints ?? currentSummary.user_level.points,
             current_level_xp: result.currentLevelXp ?? currentSummary.user_level.current_level_xp,
             next_level_xp: result.nextLevelXp ?? currentSummary.user_level.next_level_xp,
             progress_percentage: result.progressPercentage ?? currentSummary.user_level.progress_percentage,
@@ -179,11 +205,12 @@ export default function DashboardPage() {
       if (result?.newAchievements && result.newAchievements.length > 0) {
         queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       }
-      // Invalidate secondary tab caches so statistics/calendar/achievements update in background
+      // Invalidate secondary tab caches so statistics/calendar/achievements/shop update in background
       queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
       queryClient.invalidateQueries({ queryKey: ['analytics-performance'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-activity'] });
       queryClient.invalidateQueries({ queryKey: ['achievements'] });
+      queryClient.invalidateQueries({ queryKey: ['shop'] });
     },
     onError: (_err, _habitId, context) => {
       if (context?.previousSummary) {
@@ -400,8 +427,62 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 2. ALERT BANNERS (PENGINGAT & REKOMENDASI) */}
+      {/* 2. ALERT BANNERS (PENGINGAT, PERISAI BEKU & REKOMENDASI) */}
       <div className="space-y-3">
+        {summary.freeze_notification && (
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-cyan-50 via-sky-50 to-blue-50 dark:from-cyan-950/50 dark:via-sky-950/40 dark:to-slate-900 border border-cyan-300/80 dark:border-cyan-700/60 p-4 sm:p-5 shadow-xs animate-in fade-in slide-in-from-top-2 duration-300">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3.5">
+                <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-400 to-sky-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-cyan-500/25 mt-0.5">
+                  <Shield className="w-5 h-5" />
+                  <Snowflake className="w-2.5 h-2.5 absolute" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-300/60 dark:border-cyan-700/60">
+                      Perisai Beku Otomatis
+                    </span>
+                    <span className="text-[11px] font-semibold text-cyan-700/80 dark:text-cyan-300/80">
+                      Sisa perisai: {streak.freeze_count}/{streak.max_freezes}
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    {summary.freeze_notification.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                    {summary.freeze_notification.message}
+                  </p>
+                  <div className="pt-1 flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => dismissFreezeMutation.mutate()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                      <span>Mengerti</span>
+                    </button>
+                    <Link
+                      href="/app/shop"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/80 dark:bg-[#0f172a]/80 border border-cyan-200 dark:border-cyan-800/70 text-cyan-700 dark:text-cyan-300 hover:bg-white dark:hover:bg-[#1e293b] text-xs font-bold transition"
+                    >
+                      <span>Cek Toko &amp; Perisai</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => dismissFreezeMutation.mutate()}
+                className="p-1.5 rounded-lg text-cyan-700/60 hover:text-cyan-900 dark:text-cyan-300/60 dark:hover:text-cyan-100 hover:bg-cyan-100/60 dark:hover:bg-cyan-900/40 transition cursor-pointer shrink-0"
+                title="Tutup notifikasi"
+                aria-label="Tutup notifikasi perisai beku"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         <NotificationPermissionBanner />
         <PredictionAlertBanner predictions={summary.at_risk_habits} />
       </div>

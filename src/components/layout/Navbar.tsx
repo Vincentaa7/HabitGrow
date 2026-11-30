@@ -21,7 +21,11 @@ import {
   ChevronRight,
   Download,
   Flame,
-  Gem,
+  Award,
+  Shield,
+  Store,
+  Coins,
+  Snowflake,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BrandLogo } from '@/components/ui/BrandLogo';
@@ -63,6 +67,7 @@ export function Navbar() {
         queryClient.invalidateQueries({ queryKey: ['analytics-performance'] });
         queryClient.invalidateQueries({ queryKey: ['calendar-activity'] });
         queryClient.invalidateQueries({ queryKey: ['calendar-day-detail'] });
+        queryClient.invalidateQueries({ queryKey: ['shop'] });
       }
     };
 
@@ -128,6 +133,16 @@ export function Navbar() {
         },
         staleTime: 1000 * 60 * 2,
       });
+      queryClient.prefetchQuery({
+        queryKey: ['shop'],
+        queryFn: async () => {
+          const localDate = toDateString(new Date());
+          const res = await fetch(`/api/shop?date=${localDate}`);
+          const json = await res.json();
+          return json.data;
+        },
+        staleTime: 1000 * 60,
+      });
     }, 350);
 
     return () => {
@@ -139,18 +154,32 @@ export function Navbar() {
   }, [currentDateStr, queryClient]);
 
   const currentStreak = summary?.streak?.current_streak ?? 0;
+  const freezeCount = summary?.streak?.freeze_count ?? 0;
+  const maxFreezes = summary?.streak?.max_freezes ?? 5;
+  const lastFrozenDate = summary?.streak?.last_frozen_date ?? null;
+  const hasShield = freezeCount > 0;
+  const shieldTooltip = hasShield
+    ? `Perisai Beku Siaga: ${freezeCount}/${maxFreezes} · Otomatis melindungi streak jika terlewat (Buka Toko)`
+    : lastFrozenDate
+    ? `Perisai Beku sudah terpakai / habis (0/${maxFreezes})! Klik untuk isi ulang di Toko`
+    : `Perisai Beku kosong (0/${maxFreezes}) · Beli di Toko agar streak terlindungi`;
   const completedTodayCount =
     summary?.completed_count ??
     summary?.today_habits?.filter((h) => h.is_completed_today).length ??
     0;
   const isStreakLitToday = completedTodayCount > 0;
+  const isStreakFrozen =
+    !isStreakLitToday && currentStreak > 0 && Boolean(summary?.streak?.is_frozen_yesterday);
   const streakTooltip = isStreakLitToday
-    ? `Streak: ${currentStreak} Hari Beruntun · Api menyala hari ini! (Lihat Kalender)`
+    ? `Streak: ${currentStreak} Hari Beruntun · Api menyala hari ini! (Perisai Beku: ${freezeCount}/${maxFreezes})`
+    : isStreakFrozen
+    ? `Streak ${currentStreak} Hari Dibekukan Kemarin ❄️ · Selesaikan 1 kebiasaan hari ini untuk melanjutkan! (Sisa Perisai: ${freezeCount}/${maxFreezes})`
     : currentStreak > 0
-    ? `Streak: ${currentStreak} Hari Beruntun · Selesaikan 1 kebiasaan hari ini untuk menyalakan api! (Lihat Kalender)`
-    : 'Belum ada streak · Selesaikan 1 kebiasaan hari ini untuk menyalakan api! (Lihat Kalender)';
+    ? `Streak: ${currentStreak} Hari Beruntun · Selesaikan 1 kebiasaan hari ini untuk menyalakan api! (Perisai Beku: ${freezeCount}/${maxFreezes})`
+    : `Belum ada streak · Selesaikan 1 kebiasaan hari ini untuk menyalakan api! (Perisai Beku: ${freezeCount}/${maxFreezes})`;
   const userLevel = summary?.user_level?.level ?? 1;
   const userXp = summary?.user_level?.total_xp ?? 0;
+  const userPoints = summary?.user_level?.points ?? 0;
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -176,6 +205,7 @@ export function Navbar() {
     { href: '/app/calendar', label: 'Kalender', icon: Calendar },
     { href: '/app/statistics', label: 'Statistik', icon: BarChart3 },
     { href: '/app/achievements', label: 'Pencapaian', icon: Trophy },
+    { href: '/app/shop', label: 'Toko', icon: Store },
   ];
 
   // Primary 4 items for bottom bar (clean, non-wrapping)
@@ -241,44 +271,89 @@ export function Navbar() {
               })}
             </nav>
 
-            {/* Right Controls: Duolingo-style Streak & Level Crystal + Profile */}
-            <div className="flex items-center gap-2 sm:gap-3">
-              {/* 1. Streak Badge (Duolingo Flame style: gray until >= 1 habit is completed today) */}
+            {/* Right Controls: Streak (Lit/Frozen/Idle), Shield (Active/Gray), Points & Level Medal + Profile */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              {/* 1. Streak Badge (Orange Flame when lit, Icy Cyan Snowflake when frozen yesterday, Gray Flame when idle) */}
               <Link
                 href="/app/calendar"
                 prefetch={true}
                 className={cn(
-                  'flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl border transition-all duration-300 active:scale-95 group shadow-xs',
+                  'flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border transition-all duration-300 active:scale-95 group shadow-xs',
                   isStreakLitToday
                     ? 'bg-orange-50 dark:bg-orange-950/40 border-orange-200/80 dark:border-orange-900/60 text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/60'
+                    : isStreakFrozen
+                    ? 'bg-cyan-50 dark:bg-cyan-950/50 border-cyan-300/90 dark:border-cyan-700/70 text-cyan-600 dark:text-cyan-300 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 ring-1 ring-cyan-400/30'
                     : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200/90 dark:border-slate-700/80 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                 )}
                 title={streakTooltip}
                 aria-label={streakTooltip}
               >
-                <Flame
-                  className={cn(
-                    'w-4 h-4 sm:w-4.5 sm:h-4.5 group-hover:scale-110 transition-all duration-300',
-                    isStreakLitToday
-                      ? 'text-orange-500 fill-orange-500'
-                      : 'text-slate-400 fill-slate-400 dark:text-slate-500 dark:fill-slate-500'
-                  )}
-                />
+                {isStreakFrozen ? (
+                  <Snowflake className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-cyan-500 dark:text-cyan-300 group-hover:scale-110 transition-all duration-300" />
+                ) : (
+                  <Flame
+                    className={cn(
+                      'w-4 h-4 sm:w-4.5 sm:h-4.5 group-hover:scale-110 transition-all duration-300',
+                      isStreakLitToday
+                        ? 'text-orange-500 fill-orange-500'
+                        : 'text-slate-400 fill-slate-400 dark:text-slate-500 dark:fill-slate-500'
+                    )}
+                  />
+                )}
                 <span className="font-black text-xs sm:text-sm tracking-tight">
                   {currentStreak}
                 </span>
               </Link>
 
-              {/* 2. Level Crystal Badge (Duolingo Crystal style) */}
+              {/* 2. Perisai Beku Shield Badge (Cyan when available, Gray when used/empty -> Links to Shop) */}
+              <Link
+                href="/app/shop"
+                prefetch={true}
+                className={cn(
+                  'flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border transition-all duration-300 active:scale-95 group shadow-xs',
+                  hasShield
+                    ? 'bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200/80 dark:border-cyan-800/60 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-100 dark:hover:bg-cyan-900/60'
+                    : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200/90 dark:border-slate-700/80 text-slate-400 dark:text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                )}
+                title={shieldTooltip}
+                aria-label={shieldTooltip}
+              >
+                <Shield
+                  className={cn(
+                    'w-4 h-4 sm:w-4.5 sm:h-4.5 group-hover:scale-110 transition-all duration-300 stroke-[2.2]',
+                    hasShield
+                      ? 'text-cyan-500 fill-cyan-400/30 dark:text-cyan-400 dark:fill-cyan-400/25'
+                      : 'text-slate-400 fill-slate-300/40 dark:text-slate-500 dark:fill-slate-600/30'
+                  )}
+                />
+                <span className="font-black text-xs sm:text-sm tracking-tight">
+                  {freezeCount}
+                </span>
+              </Link>
+
+              {/* 3. Points Coin Badge -> Links to Shop */}
+              <Link
+                href="/app/shop"
+                prefetch={true}
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition active:scale-95 group shadow-xs"
+                title={`Saldo Poin: ${userPoints} Poin · Perisai Beku: ${freezeCount}/${maxFreezes} (Buka Toko)`}
+              >
+                <Coins className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-amber-500 group-hover:scale-110 transition-transform stroke-[2.2]" />
+                <span className="font-black text-xs sm:text-sm tracking-tight">
+                  {userPoints}
+                </span>
+              </Link>
+
+              {/* 4. Level Medal Badge (Award ribbon badge — clear progression identity, distinct from currency) */}
               <Link
                 href="/app/tree"
                 prefetch={true}
-                className="flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-900/60 text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition active:scale-95 group shadow-xs"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/60 transition active:scale-95 group shadow-xs"
                 title={`Level ${userLevel} · Total ${userXp} XP (Lihat Pohon)`}
               >
-                <Gem className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-sky-500 fill-sky-400/40 dark:fill-sky-400/50 group-hover:scale-110 transition-transform stroke-[2]" />
+                <Award className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-violet-500 dark:text-violet-400 fill-violet-400/25 group-hover:scale-110 transition-transform stroke-[2.2]" />
                 <span className="font-black text-xs sm:text-sm tracking-tight flex items-center gap-0.5">
-                  <span className="hidden sm:inline text-[11px] font-bold text-sky-500/80">Lvl</span>
+                  <span className="hidden sm:inline text-[11px] font-bold text-violet-500/80 dark:text-violet-400/80">Lvl</span>
                   <span>{userLevel}</span>
                 </span>
               </Link>

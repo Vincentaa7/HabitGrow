@@ -44,7 +44,7 @@ export async function GET(request: Request) {
     ] = await Promise.all([
       supabase.from('profiles').select('display_name, avatar_url, role, timezone').eq('id', user.id).maybeSingle(),
       HabitService.getTodayHabits(supabase, user.id, todayStr),
-      supabase.from('user_levels').select('level, total_xp').eq('user_id', user.id).maybeSingle(),
+      supabase.from('user_levels').select('level, total_xp, points').eq('user_id', user.id).maybeSingle(),
       ConsistencyService.recalculateUserConsistencyAndTree(supabase, user.id, evalDate),
       StreakService.calculateUserGlobalStreak(supabase, user.id, evalDate),
       supabase
@@ -61,6 +61,7 @@ export async function GET(request: Request) {
     const completionPercentage = totalScheduled > 0 ? Math.round((completedCount / totalScheduled) * 100) : 0;
 
     const totalXp = levelData?.total_xp ?? 0;
+    const totalPoints = Number(levelData?.points ?? 0);
     const levelInfo = calculateLevel(totalXp);
 
     const currentStreak = globalStreak.currentStreak;
@@ -79,13 +80,34 @@ export async function GET(request: Request) {
         };
       });
 
-    // Keep profile timezone in sync with the user's browser timezone so background cron reminders evaluate accurately
-    if (tzParam && tzParam !== 'UTC' && profile && profile.timezone !== tzParam) {
-      await supabase
-        .from('profiles')
-        .update({ timezone: tzParam, updated_at: new Date().toISOString() })
-        .eq('id', user.id);
-    }
+    // Fetch latest unread STREAK_FROZEN notification AFTER StreakService completes so newly-created freeze alerts appear immediately
+    const [unreadFreezeNotifRes] = await Promise.all([
+      supabase
+        .from('notifications')
+        .select('id, title, message, created_at')
+        .eq('user_id', user.id)
+        .eq('type', 'STREAK_FROZEN')
+        .is('read_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      // Keep profile timezone in sync with the user's browser timezone so background cron reminders evaluate accurately
+      tzParam && tzParam !== 'UTC' && profile && profile.timezone !== tzParam
+        ? supabase
+            .from('profiles')
+            .update({ timezone: tzParam, updated_at: new Date().toISOString() })
+            .eq('id', user.id)
+        : Promise.resolve(null),
+    ]);
+
+    const freezeNotification = unreadFreezeNotifRes.data
+      ? {
+          id: unreadFreezeNotifRes.data.id,
+          title: unreadFreezeNotifRes.data.title,
+          message: unreadFreezeNotifRes.data.message,
+          created_at: unreadFreezeNotifRes.data.created_at,
+        }
+      : null;
 
     const userRole: UserRole = profile?.role === 'ADMIN' ? 'ADMIN' : 'USER';
     const hasAdminToolsAccess = hasAdminOrTestAccess({
@@ -109,6 +131,7 @@ export async function GET(request: Request) {
       user_level: {
         level: levelInfo.level,
         total_xp: totalXp,
+        points: totalPoints,
         current_level_xp: levelInfo.xpInCurrentLevel,
         next_level_xp: levelInfo.nextLevelXp,
         progress_percentage: levelInfo.progressPercentage,
@@ -116,6 +139,10 @@ export async function GET(request: Request) {
       streak: {
         current_streak: currentStreak,
         longest_streak: longestStreak,
+        freeze_count: globalStreak.freezeCount,
+        max_freezes: globalStreak.maxFreezes,
+        is_frozen_yesterday: globalStreak.isFrozenYesterday,
+        last_frozen_date: globalStreak.lastFrozenDate,
       },
       tree: {
         stage: treeData.treeStage as any,
@@ -126,6 +153,7 @@ export async function GET(request: Request) {
       },
       recent_achievements: formattedAchievements,
       at_risk_habits: atRiskHabits,
+      freeze_notification: freezeNotification,
     };
 
     return NextResponse.json({ success: true, data: summary });

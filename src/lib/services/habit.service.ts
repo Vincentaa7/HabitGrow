@@ -4,7 +4,8 @@ import { HabitCreateInput, HabitUpdateInput } from '../validators/habit.schema';
 import { didScheduleExpand, isHabitScheduledOnDate, toDateString } from '../algorithms/schedule';
 import { Habit, HabitSchedule } from '@/types/database';
 import { TodayHabitItem } from '@/types';
-import { calculateXP } from '../algorithms/xp';
+import { calculatePoints, calculateXP } from '../algorithms/xp';
+import { getAdminWriteClient } from '@/lib/supabase/admin';
 
 export class HabitService {
   /**
@@ -46,8 +47,9 @@ export class HabitService {
       }
     }
 
-    // 3. Log Activity
-    await supabase.from('activity_logs').insert({
+    // 3. Log Activity via privileged server client
+    const adminDb = getAdminWriteClient(supabase);
+    await adminDb.from('activity_logs').insert({
       user_id: userId,
       activity_type: 'HABIT_CREATED',
       entity_type: 'habit',
@@ -145,6 +147,7 @@ export class HabitService {
           today_completion_id: completionId,
           current_streak: 0,
           xp_reward: calculateXP(h.difficulty),
+          points_reward: calculatePoints(h.difficulty),
         });
       }
     }

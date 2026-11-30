@@ -1,5 +1,7 @@
 // src/lib/services/achievement.service.ts
 import { SupabaseClient } from '@supabase/supabase-js';
+import { ACHIEVEMENT_BONUS_POINTS } from '../algorithms/xp';
+import { getAdminWriteClient } from '@/lib/supabase/admin';
 
 export class AchievementService {
   /**
@@ -78,8 +80,9 @@ export class AchievementService {
       }
 
       if (conditionMet) {
-        // Unlock achievement
-        const { error: unlockError } = await supabase.from('user_achievements').insert({
+        const adminDb = getAdminWriteClient(supabase);
+        // Unlock achievement via privileged server client
+        const { error: unlockError } = await adminDb.from('user_achievements').insert({
           user_id: userId,
           achievement_id: achievement.id,
         });
@@ -93,14 +96,14 @@ export class AchievementService {
 
           // Log XP transaction and audit log concurrently (user_levels is updated authoritatively by caller)
           await Promise.all([
-            supabase.from('xp_transactions').insert({
+            adminDb.from('xp_transactions').insert({
               user_id: userId,
               source_type: 'achievement',
               source_id: achievement.id,
               amount: achievement.xp_reward,
               description: `Unlocked achievement: ${achievement.name}`,
             }),
-            supabase.from('activity_logs').insert({
+            adminDb.from('activity_logs').insert({
               user_id: userId,
               activity_type: 'ACHIEVEMENT_UNLOCKED',
               entity_type: 'achievement',
@@ -108,6 +111,7 @@ export class AchievementService {
               metadata: {
                 achievement_name: achievement.name,
                 xp_reward: achievement.xp_reward,
+                points_reward: ACHIEVEMENT_BONUS_POINTS,
               },
             }),
           ]);

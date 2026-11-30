@@ -1,9 +1,13 @@
 // src/lib/services/completion.service.ts
 import { SupabaseClient } from '@supabase/supabase-js';
-import { calculateXP } from '../algorithms/xp';
+import { ACHIEVEMENT_BONUS_POINTS, calculatePoints, calculateXP } from '../algorithms/xp';
 import { calculateLevel } from '../algorithms/level';
-import { calculateGlobalDailyStreak } from '../algorithms/streak';
-import { isHabitScheduledOnDate, toDateString, parseDateString } from '../algorithms/schedule';
+import {
+  isHabitScheduledOnDate,
+  parseDateString,
+  validateCompletionDate,
+} from '../algorithms/schedule';
+import { getAdminWriteClient } from '@/lib/supabase/admin';
 import { ConsistencyService } from './consistency.service';
 import { AchievementService } from './achievement.service';
 import { StreakService } from './streak.service';
@@ -12,8 +16,12 @@ import { Habit, HabitSchedule } from '@/types/database';
 export interface CompletionResult {
   completionId: string;
   xpEarned: number;
+  pointsEarned: number;
+  totalPoints: number;
   currentStreak: number;
   longestStreak: number;
+  freezeCount: number;
+  isFrozenYesterday: boolean;
   totalXp: number;
   level: number;
   currentLevelXp: number;
@@ -38,22 +46,20 @@ export class CompletionService {
     dateStr?: string,
     note?: string
   ): Promise<CompletionResult> {
-    const todayStr = dateStr || toDateString(new Date());
+    const adminDb = getAdminWriteClient(supabase);
 
-    // Prevent completing habits on future dates (allow +1 day UTC margin for UTC+14 timezones)
-    const maxAllowedDate = new Date();
-    maxAllowedDate.setUTCDate(maxAllowedDate.getUTCDate() + 1);
-    const maxAllowedDateStr = maxAllowedDate.toISOString().split('T')[0];
-    if (todayStr > maxAllowedDateStr) {
-      throw new Error('Tidak dapat menyelesaikan kebiasaan untuk tanggal di masa depan.');
-    }
-
-    // 1. Parallel Read Batch: Fetch user's habits, completions, and current XP in a single round-trip
+    // 1. Parallel Read Batch: Fetch profile timezone, user's habits, completions, and current XP/Points in a single round-trip
     const [
+      { data: profileRecord },
       { data: allHabitsData, error: habitsError },
       { data: allCompletionsData },
       { data: currentLevelRecord },
     ] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('timezone')
+        .eq('id', userId)
+        .maybeSingle(),
       supabase
         .from('habits')
         .select('*, habit_schedules(*)')
@@ -64,10 +70,21 @@ export class CompletionService {
         .eq('user_id', userId),
       supabase
         .from('user_levels')
-        .select('total_xp')
+        .select('total_xp, points')
         .eq('user_id', userId)
         .maybeSingle(),
     ]);
+
+    // Strictly enforce server-clock today validation (blocks BOTH future dates AND backdated past dates)
+    const dateValidation = validateCompletionDate(
+      dateStr,
+      new Date(),
+      profileRecord?.timezone || 'Asia/Jakarta'
+    );
+    if (!dateValidation.valid) {
+      throw new Error(dateValidation.reason || 'Tanggal penyelesaian kebiasaan tidak valid.');
+    }
+    const todayStr = dateValidation.normalizedDate;
 
     const habitData = (allHabitsData || []).find((h) => h.id === habitId);
 
@@ -97,11 +114,12 @@ export class CompletionService {
       throw new Error('Kebiasaan sudah diselesaikan untuk hari ini.');
     }
 
-    // 4. Calculate XP strictly on the server
+    // 4. Calculate XP & Shop Points strictly on the server
     const xpReward = calculateXP(habit.difficulty);
+    const pointsReward = calculatePoints(habit.difficulty);
 
-    // 5. Insert completion record
-    const { data: insertedCompletion, error: insertError } = await supabase
+    // 5. Insert completion record via privileged server client
+    const { data: insertedCompletion, error: insertError } = await adminDb
       .from('habit_completions')
       .insert({
         habit_id: habitId,
@@ -126,10 +144,9 @@ export class CompletionService {
     ];
 
     const baseTotalXp = (currentLevelRecord?.total_xp ?? 0) + xpReward;
+    const baseTotalPoints = (currentLevelRecord?.points ?? 0) + pointsReward;
 
-    const activeDatesSet = new Set<string>(updatedCompletions.map((c) => c.date));
     const evalDate = parseDateString(todayStr);
-    const globalStreak = calculateGlobalDailyStreak(activeDatesSet, evalDate);
 
     const activeUnarchivedHabits = (allHabitsData || []).filter(
       (h) => h.is_active && !h.is_archived
@@ -141,17 +158,24 @@ export class CompletionService {
         evalDate
       );
 
+    // Compute streak WITH Streak Freeze awareness first so frozen days carry over smoothly
+    const globalStreak = await StreakService.calculateUserGlobalStreak(
+      supabase,
+      userId,
+      evalDate,
+      updatedCompletions
+    );
+
     // 7. Parallel Write Batch: Persist independent tables & evaluate achievements concurrently
-    const [, , , newAchievements] = await Promise.all([
-      supabase.from('xp_transactions').insert({
+    const [, , newAchievements] = await Promise.all([
+      adminDb.from('xp_transactions').insert({
         user_id: userId,
         source_type: 'habit_completion',
         source_id: insertedCompletion.id,
         amount: xpReward,
         description: `Menyelesaikan habit: ${habit.name}`,
       }),
-      StreakService.syncGlobalStreakToDb(supabase, userId, globalStreak),
-      supabase.from('user_trees').upsert({
+      adminDb.from('user_trees').upsert({
         user_id: userId,
         stage: treeStage,
         health,
@@ -167,7 +191,7 @@ export class CompletionService {
         updatedCompletions.length,
         activeCompletedDays
       ),
-      supabase.from('activity_logs').insert({
+      adminDb.from('activity_logs').insert({
         user_id: userId,
         activity_type: 'HABIT_COMPLETED',
         entity_type: 'habit',
@@ -175,29 +199,111 @@ export class CompletionService {
         metadata: {
           habit_name: habit.name,
           xp_earned: xpReward,
+          points_earned: pointsReward,
           date: todayStr,
           global_streak: globalStreak.currentStreak,
         },
       }),
     ]);
 
-    // 8. Single authoritative user_levels write (combines habit XP + any unlocked achievement XP with zero race condition)
+    // 8. Atomic CAS update on user_levels so rapid parallel habit completions or concurrent Shop purchases
+    // NEVER drop XP or Points (up to 3 retries on concurrent modification).
     const achievementBonusXp = newAchievements.reduce((sum, a) => sum + (a.xp_reward || 0), 0);
-    const finalTotalXp = baseTotalXp + achievementBonusXp;
-    const finalLevelInfo = calculateLevel(finalTotalXp);
+    const achievementBonusPoints = newAchievements.length * ACHIEVEMENT_BONUS_POINTS;
+    const totalXpDelta = xpReward + achievementBonusXp;
+    const totalPointsDelta = pointsReward + achievementBonusPoints;
 
-    await supabase.from('user_levels').upsert({
-      user_id: userId,
-      level: finalLevelInfo.level,
-      total_xp: finalTotalXp,
-      updated_at: new Date().toISOString(),
-    });
+    let finalTotalXp = baseTotalXp + achievementBonusXp;
+    let finalTotalPoints = baseTotalPoints + achievementBonusPoints;
+    let finalLevelInfo = calculateLevel(finalTotalXp);
+
+    let levelSaved = false;
+    let observedXp = currentLevelRecord?.total_xp ?? null;
+    let observedPoints = currentLevelRecord?.points ?? null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0 || observedXp === null) {
+        const { data: freshLevel } = await adminDb
+          .from('user_levels')
+          .select('total_xp, points')
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (!freshLevel) {
+          finalTotalXp = totalXpDelta;
+          finalTotalPoints = totalPointsDelta;
+          finalLevelInfo = calculateLevel(finalTotalXp);
+          const { error: insertLevelErr } = await adminDb.from('user_levels').insert({
+            user_id: userId,
+            level: finalLevelInfo.level,
+            total_xp: finalTotalXp,
+            points: finalTotalPoints,
+            updated_at: new Date().toISOString(),
+          });
+          if (!insertLevelErr) {
+            levelSaved = true;
+            break;
+          }
+          continue;
+        }
+
+        observedXp = Number(freshLevel.total_xp ?? 0);
+        observedPoints = Number(freshLevel.points ?? 0);
+      }
+
+      const prevXp = Number(observedXp ?? 0);
+      const prevPoints = Number(observedPoints ?? 0);
+      finalTotalXp = prevXp + totalXpDelta;
+      finalTotalPoints = prevPoints + totalPointsDelta;
+      finalLevelInfo = calculateLevel(finalTotalXp);
+
+      const { data: updatedLevelRows, error: updateLevelErr } = await adminDb
+        .from('user_levels')
+        .update({
+          level: finalLevelInfo.level,
+          total_xp: finalTotalXp,
+          points: finalTotalPoints,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', userId)
+        .eq('total_xp', prevXp)
+        .eq('points', prevPoints)
+        .select('total_xp, points');
+
+      if (!updateLevelErr && updatedLevelRows && updatedLevelRows.length > 0) {
+        levelSaved = true;
+        break;
+      }
+    }
+
+    // Safety fallback if 3 concurrent retries still collided
+    if (!levelSaved) {
+      const { data: latest } = await adminDb
+        .from('user_levels')
+        .select('total_xp, points')
+        .eq('user_id', userId)
+        .maybeSingle();
+      finalTotalXp = Number(latest?.total_xp ?? 0) + totalXpDelta;
+      finalTotalPoints = Number(latest?.points ?? 0) + totalPointsDelta;
+      finalLevelInfo = calculateLevel(finalTotalXp);
+      await adminDb.from('user_levels').upsert({
+        user_id: userId,
+        level: finalLevelInfo.level,
+        total_xp: finalTotalXp,
+        points: finalTotalPoints,
+        updated_at: new Date().toISOString(),
+      });
+    }
 
     return {
       completionId: insertedCompletion.id,
       xpEarned: xpReward + achievementBonusXp,
+      pointsEarned: pointsReward + achievementBonusPoints,
+      totalPoints: finalTotalPoints,
       currentStreak: globalStreak.currentStreak,
       longestStreak: globalStreak.longestStreak,
+      freezeCount: globalStreak.freezeCount,
+      isFrozenYesterday: globalStreak.isFrozenYesterday,
       totalXp: finalTotalXp,
       level: finalLevelInfo.level,
       currentLevelXp: finalLevelInfo.xpInCurrentLevel,
@@ -228,7 +334,7 @@ export class CompletionService {
         .single(),
       supabase
         .from('user_levels')
-        .select('total_xp')
+        .select('total_xp, points')
         .eq('user_id', userId)
         .maybeSingle(),
     ]);
@@ -237,24 +343,36 @@ export class CompletionService {
       throw new Error('Catatan completion tidak ditemukan.');
     }
 
-    await supabase.from('habit_completions').delete().eq('id', completionId);
+    const adminDb = getAdminWriteClient(supabase);
 
+    const [{ data: habitRow }] = await Promise.all([
+      supabase
+        .from('habits')
+        .select('difficulty')
+        .eq('id', completion.habit_id)
+        .maybeSingle(),
+      adminDb.from('habit_completions').delete().eq('id', completionId).eq('user_id', userId),
+    ]);
+
+    const pointsToDeduct = habitRow?.difficulty ? calculatePoints(habitRow.difficulty) : 0;
     const newXp = Math.max(0, (levelRecord?.total_xp ?? 0) - completion.xp_earned);
+    const newPoints = Math.max(0, Number(levelRecord?.points ?? 0) - pointsToDeduct);
     const { level } = calculateLevel(newXp);
     const evalDate = parseDateString(completion.date);
 
     await Promise.all([
-      supabase.from('xp_transactions').insert({
+      adminDb.from('xp_transactions').insert({
         user_id: userId,
         source_type: 'habit_uncomplete',
         source_id: completion.habit_id,
         amount: -completion.xp_earned,
         description: 'Pembatalan penyelesaian habit',
       }),
-      supabase.from('user_levels').upsert({
+      adminDb.from('user_levels').upsert({
         user_id: userId,
         level,
         total_xp: newXp,
+        points: newPoints,
         updated_at: new Date().toISOString(),
       }),
       ConsistencyService.recalculateUserConsistencyAndTree(supabase, userId, evalDate),

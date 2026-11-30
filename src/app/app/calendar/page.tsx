@@ -40,6 +40,7 @@ interface MonthGridCell {
   isToday: boolean;
   isFuture: boolean;
   isPast: boolean;
+  isFrozen: boolean;
   count: number;
   xp: number;
   level: 0 | 1 | 2 | 3 | 4;
@@ -71,6 +72,7 @@ export default function CalendarPage() {
         queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
         queryClient.invalidateQueries({ queryKey: ['analytics-performance'] });
         queryClient.invalidateQueries({ queryKey: ['achievements'] });
+        queryClient.invalidateQueries({ queryKey: ['shop'] });
       }
     } catch (err) {
       console.error('Error completing habit from calendar:', err);
@@ -89,6 +91,7 @@ export default function CalendarPage() {
       activeDaysCount: number;
       maxStreakInYear: number;
       activities: Record<string, DayActivityData>;
+      frozenDates?: string[];
       availableYears: number[];
     };
   }>({
@@ -101,6 +104,10 @@ export default function CalendarPage() {
 
   const activityData = activityResponse?.data;
   const activitiesMap = activityData?.activities || {};
+  const frozenDatesSet = useMemo(
+    () => new Set<string>(activityData?.frozenDates || []),
+    [activityData?.frozenDates]
+  );
 
   // 2. Fetch Day Detail for Selected Date
   const { data: dayDetailResponse, isLoading: isDayLoading } = useQuery<{
@@ -230,6 +237,7 @@ export default function CalendarPage() {
         isToday: dateStr === todayStr,
         isFuture: dObj > today,
         isPast: dObj < today && dateStr !== todayStr,
+        isFrozen: frozenDatesSet.has(dateStr),
         count: act?.count || 0,
         xp: act?.xp || 0,
         level: (act?.level ?? 0) as 0 | 1 | 2 | 3 | 4,
@@ -252,6 +260,7 @@ export default function CalendarPage() {
         isToday: dateStr === todayStr,
         isFuture: dObj > today,
         isPast: dObj < today && dateStr !== todayStr,
+        isFrozen: frozenDatesSet.has(dateStr),
         count: act?.count || 0,
         xp: act?.xp || 0,
         level: (act?.level ?? 0) as 0 | 1 | 2 | 3 | 4,
@@ -280,6 +289,7 @@ export default function CalendarPage() {
         isToday: dateStr === todayStr,
         isFuture: dObj > today,
         isPast: dObj < today && dateStr !== todayStr,
+        isFrozen: frozenDatesSet.has(dateStr),
         count: act?.count || 0,
         xp: act?.xp || 0,
         level: (act?.level ?? 0) as 0 | 1 | 2 | 3 | 4,
@@ -287,7 +297,7 @@ export default function CalendarPage() {
     }
 
     return cells;
-  }, [selectedYear, currentMonth, activitiesMap, todayStr, today]);
+  }, [selectedYear, currentMonth, activitiesMap, frozenDatesSet, todayStr, today]);
 
   return (
     <div className="space-y-6">
@@ -564,6 +574,30 @@ export default function CalendarPage() {
                             <span className="text-[9px] opacity-80 shrink-0 hidden lg:inline">+{cell.xp}</span>
                           </div>
                         </>
+                      ) : cell.isFrozen ? (
+                        <>
+                          {/* Mobile: Icy cyan frozen shield circle */}
+                          <div
+                            className={cn(
+                              'sm:hidden w-7 h-7 rounded-full flex items-center justify-center text-xs shrink-0 shadow-xs bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-700',
+                              !cell.isCurrentMonth && 'opacity-40'
+                            )}
+                            title="Streak dibekukan oleh Perisai Beku"
+                          >
+                            <span className="select-none leading-none">❄️</span>
+                          </div>
+                          {/* Desktop: Icy cyan badge */}
+                          <div
+                            className={cn(
+                              'hidden sm:flex w-full py-1 px-1.5 rounded-xl items-center justify-center gap-1 text-[10px] font-bold bg-cyan-50 dark:bg-cyan-950/70 text-cyan-700 dark:text-cyan-300 border border-cyan-300/80 dark:border-cyan-700/70',
+                              !cell.isCurrentMonth && 'opacity-40'
+                            )}
+                            title="Streak dibekukan oleh Perisai Beku"
+                          >
+                            <span className="text-xs">❄️</span>
+                            <span className="truncate">Beku</span>
+                          </div>
+                        </>
                       ) : cell.isToday ? (
                         <>
                           {/* Mobile: Subtle dashed green sprout placeholder */}
@@ -600,6 +634,9 @@ export default function CalendarPage() {
                 <span className="text-slate-400 mr-1">Kurang</span>
                 <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#15231c] border border-black/5 dark:border-white/5" title="0 selesai">
                   0
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-cyan-50 dark:bg-cyan-950/70 text-cyan-700 dark:text-cyan-300 border border-cyan-300/80 dark:border-cyan-700/70" title="Hari dibekukan dengan Perisai Beku">
+                  ❄️ Beku
                 </span>
                 <span className="px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-[#0e4429] text-emerald-800 dark:text-emerald-300 border border-emerald-200" title="1 selesai">
                   🌱 1
@@ -650,6 +687,8 @@ export default function CalendarPage() {
                   'p-3.5 rounded-2xl border flex items-center justify-between gap-3',
                   dayDetail?.summary.isNonZeroDay
                     ? 'bg-emerald-50/70 dark:bg-[#aff33e]/15 border-emerald-200 dark:border-[#aff33e]/30 text-emerald-800 dark:text-[#aff33e]'
+                    : frozenDatesSet.has(selectedDate)
+                    ? 'bg-cyan-50/80 dark:bg-cyan-950/50 border-cyan-300/80 dark:border-cyan-700/70 text-cyan-800 dark:text-cyan-300'
                     : 'bg-slate-50 dark:bg-[#1e293b] border-slate-200 dark:border-[#1e293b] text-slate-600 dark:text-slate-400'
                 )}
               >
@@ -659,6 +698,8 @@ export default function CalendarPage() {
                       ? '🌸'
                       : dayDetail?.summary.isNonZeroDay
                       ? '🌱'
+                      : frozenDatesSet.has(selectedDate)
+                      ? '❄️'
                       : '🍂'}
                   </span>
                   <div>
@@ -667,10 +708,14 @@ export default function CalendarPage() {
                         ? 'Kebun Berbunga Sempurna!'
                         : dayDetail?.summary.isNonZeroDay
                         ? 'Hari Produktif (Non-Zero Day)'
+                        : frozenDatesSet.has(selectedDate)
+                        ? 'Streak Dibekukan (Perisai Beku)'
                         : 'Belum Ada Aktivitas / Istirahat'}
                     </span>
                     <span className="text-[11px] opacity-80">
-                      {dayDetail?.summary.totalCompleted ?? 0} dari {dayDetail?.summary.totalScheduled ?? 0} kebiasaan selesai
+                      {frozenDatesSet.has(selectedDate) && !dayDetail?.summary.isNonZeroDay
+                        ? 'Perisai Beku melindungi rantai streak pada tanggal ini.'
+                        : `${dayDetail?.summary.totalCompleted ?? 0} dari ${dayDetail?.summary.totalScheduled ?? 0} kebiasaan selesai`}
                     </span>
                   </div>
                 </div>

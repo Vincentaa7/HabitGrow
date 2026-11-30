@@ -1,6 +1,8 @@
 // src/app/auth/callback/route.ts
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { getAdminWriteClient } from '@/lib/supabase/admin';
+import { STARTER_STREAK_FREEZES } from '@/lib/algorithms/xp';
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -37,7 +39,9 @@ export async function GET(request: Request) {
             avatar_url: user.user_metadata?.avatar_url || null,
           });
 
-          await supabase.from('user_trees').insert({
+          const adminDb = getAdminWriteClient(supabase);
+
+          await adminDb.from('user_trees').insert({
             user_id: user.id,
             stage: 'Seed',
             health: 100,
@@ -45,10 +49,30 @@ export async function GET(request: Request) {
             consistency_score: 0,
           });
 
-          await supabase.from('user_levels').insert({
+          await adminDb.from('user_levels').insert({
             user_id: user.id,
             level: 1,
             total_xp: 0,
+            points: 0,
+          });
+
+          await adminDb.from('user_streaks').insert({
+            user_id: user.id,
+            habit_id: null,
+            current_streak: 0,
+            longest_streak: 0,
+            freeze_count: STARTER_STREAK_FREEZES,
+          });
+
+          await adminDb.from('activity_logs').insert({
+            user_id: user.id,
+            activity_type: 'STARTER_FREEZE_GRANTED',
+            entity_type: 'streak',
+            metadata: {
+              amount: STARTER_STREAK_FREEZES,
+              reason: 'starter_gift',
+              new_freeze_count: STARTER_STREAK_FREEZES,
+            },
           });
         }
       }

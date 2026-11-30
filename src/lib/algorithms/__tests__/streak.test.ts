@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calculateGlobalDailyStreak } from '../streak';
+import { calculateGlobalDailyStreak, evaluateAutoStreakFreeze } from '../streak';
 
 describe('calculateGlobalDailyStreak (Non-Zero Day Principle)', () => {
   it('returns 0 streak and null lastActiveDate for empty completion history', () => {
@@ -83,5 +83,129 @@ describe('calculateGlobalDailyStreak (Non-Zero Day Principle)', () => {
     const res = calculateGlobalDailyStreak(activeDates, evalDate);
 
     expect(res.currentStreak).toBe(2);
+  });
+
+  it('preserves streak at exact count without adding +1 when yesterday was frozen', () => {
+    // Active: Sep 20, 21, 22 (3-day streak). Missed & frozen: Sep 23. Today: Sep 24 morning.
+    const activeDates = new Set(['2026-09-20', '2026-09-21', '2026-09-22']);
+    const frozenDates = new Set(['2026-09-23']);
+    const evalDate = new Date('2026-09-24T09:00:00');
+    const res = calculateGlobalDailyStreak(activeDates, evalDate, frozenDates);
+
+    expect(res.currentStreak).toBe(3);
+    expect(res.longestStreak).toBe(3);
+    expect(res.isFrozenYesterday).toBe(true);
+    expect(res.lastActiveDate).toBe('2026-09-22');
+  });
+
+  it('increments streak from 3 to 4 when user completes today after a frozen yesterday', () => {
+    // Active: Sep 20, 21, 22, and today Sep 24. Frozen: Sep 23.
+    const activeDates = new Set(['2026-09-20', '2026-09-21', '2026-09-22', '2026-09-24']);
+    const frozenDates = new Set(['2026-09-23']);
+    const evalDate = new Date('2026-09-24T14:00:00');
+    const res = calculateGlobalDailyStreak(activeDates, evalDate, frozenDates);
+
+    expect(res.currentStreak).toBe(4);
+    expect(res.longestStreak).toBe(4);
+    expect(res.isFrozenYesterday).toBe(false);
+    expect(res.lastActiveDate).toBe('2026-09-24');
+  });
+
+  it('bridges longestStreak across frozen days without counting frozen days as active completions', () => {
+    // Sep 1, 2 (2 days) + Frozen Sep 3 + Sep 4, 5 (2 days) => longestStreak = 4
+    const activeDates = new Set(['2026-09-01', '2026-09-02', '2026-09-04', '2026-09-05']);
+    const frozenDates = new Set(['2026-09-03']);
+    const evalDate = new Date('2026-09-10T12:00:00');
+    const res = calculateGlobalDailyStreak(activeDates, evalDate, frozenDates);
+
+    expect(res.currentStreak).toBe(0);
+    expect(res.longestStreak).toBe(4);
+    expect(res.isFrozenYesterday).toBe(false);
+  });
+
+  it('breaks streak to 0 if an unprotected missed day occurs after a frozen day', () => {
+    // Active Sep 20-21, Frozen Sep 22, Unprotected miss Sep 23, Today Sep 24
+    const activeDates = new Set(['2026-09-20', '2026-09-21']);
+    const frozenDates = new Set(['2026-09-22']);
+    const evalDate = new Date('2026-09-24T10:00:00');
+    const res = calculateGlobalDailyStreak(activeDates, evalDate, frozenDates);
+
+    expect(res.currentStreak).toBe(0);
+    expect(res.longestStreak).toBe(2);
+    expect(res.isFrozenYesterday).toBe(false);
+  });
+});
+
+describe('evaluateAutoStreakFreeze (Duolingo Option 2 Strict Mode)', () => {
+  it('NEVER activates or consumes shields when previousCurrentStreak is 0', () => {
+    const activeDates = new Set(['2026-09-20']);
+    const evalDate = new Date('2026-09-22T10:00:00');
+    const res = evaluateAutoStreakFreeze(activeDates, new Set(), 3, 0, evalDate);
+
+    expect(res.newlyFrozenDates).toEqual([]);
+    expect(res.remainingFreezes).toBe(3);
+  });
+
+  it('NEVER activates when user has no shields available', () => {
+    const activeDates = new Set(['2026-09-20', '2026-09-21', '2026-09-22']);
+    const evalDate = new Date('2026-09-24T10:00:00');
+    const res = evaluateAutoStreakFreeze(activeDates, new Set(), 0, 3, evalDate);
+
+    expect(res.newlyFrozenDates).toEqual([]);
+    expect(res.remainingFreezes).toBe(0);
+  });
+
+  it('automatically consumes 1 shield when 1 day is missed on a running streak', () => {
+    // Streak 3 on Sep 20, 21, 22; missed Sep 23; returned Sep 24 with 2 shields
+    const activeDates = new Set(['2026-09-20', '2026-09-21', '2026-09-22']);
+    const evalDate = new Date('2026-09-24T10:00:00');
+    const auto = evaluateAutoStreakFreeze(activeDates, new Set(), 2, 3, evalDate);
+
+    expect(auto.newlyFrozenDates).toEqual(['2026-09-23']);
+    expect(auto.remainingFreezes).toBe(1);
+
+    // Combined with calculateGlobalDailyStreak: streak remains 3 & isFrozenYesterday = true
+    const streak = calculateGlobalDailyStreak(activeDates, evalDate, new Set(auto.newlyFrozenDates));
+    expect(streak.currentStreak).toBe(3);
+    expect(streak.isFrozenYesterday).toBe(true);
+  });
+
+  it('Option 2 Strict Mode: consumes 1 shield on the earliest missed day even if user missed 3 consecutive days, then breaks streak', () => {
+    // Active Sep 17, 18, 19 (streak 3); missed Sep 20, 21, 22; returned Sep 23 with 1 shield
+    const activeDates = new Set(['2026-09-17', '2026-09-18', '2026-09-19']);
+    const evalDate = new Date('2026-09-23T10:00:00');
+    const auto = evaluateAutoStreakFreeze(activeDates, new Set(), 1, 3, evalDate);
+
+    expect(auto.newlyFrozenDates).toEqual(['2026-09-20']);
+    expect(auto.remainingFreezes).toBe(0);
+
+    // Because Sep 21 & 22 were unprotected, streak resets to 0
+    const streak = calculateGlobalDailyStreak(activeDates, evalDate, new Set(auto.newlyFrozenDates));
+    expect(streak.currentStreak).toBe(0);
+    expect(streak.isFrozenYesterday).toBe(false);
+  });
+
+  it('consumes 2 shields across 2 consecutive missed days and saves the streak', () => {
+    // Active Sep 18, 19, 20 (streak 3); missed Sep 21 & 22; returned Sep 23 with 3 shields
+    const activeDates = new Set(['2026-09-18', '2026-09-19', '2026-09-20']);
+    const evalDate = new Date('2026-09-23T10:00:00');
+    const auto = evaluateAutoStreakFreeze(activeDates, new Set(), 3, 3, evalDate);
+
+    expect(auto.newlyFrozenDates).toEqual(['2026-09-21', '2026-09-22']);
+    expect(auto.remainingFreezes).toBe(1);
+
+    const streak = calculateGlobalDailyStreak(activeDates, evalDate, new Set(auto.newlyFrozenDates));
+    expect(streak.currentStreak).toBe(3);
+    expect(streak.isFrozenYesterday).toBe(true);
+  });
+
+  it('is idempotent and does not re-consume a shield for an already frozen date', () => {
+    const activeDates = new Set(['2026-09-20', '2026-09-21', '2026-09-22']);
+    const existingFrozen = new Set(['2026-09-23']);
+    const evalDate = new Date('2026-09-24T12:00:00');
+    const auto = evaluateAutoStreakFreeze(activeDates, existingFrozen, 2, 3, evalDate);
+
+    expect(auto.newlyFrozenDates).toEqual([]);
+    expect(auto.remainingFreezes).toBe(2);
   });
 });

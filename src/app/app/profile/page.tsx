@@ -2,6 +2,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { DashboardSummary } from '@/types';
 import { toDateString } from '@/lib/algorithms/schedule';
@@ -26,6 +27,8 @@ import {
   Clock,
   Sparkles,
   RefreshCw,
+  Snowflake,
+  Coins,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { hasAdminOrTestAccess } from '@/lib/auth/access';
@@ -162,6 +165,8 @@ export default function ProfilePage() {
     summary.today_habits?.filter((h) => h.is_completed_today).length ??
     0;
   const isStreakLitToday = completedTodayCount > 0;
+  const isStreakFrozen =
+    !isStreakLitToday && streak.current_streak > 0 && Boolean(streak.is_frozen_yesterday);
 
   return (
     <div className="max-w-3xl mx-auto space-y-8">
@@ -178,7 +183,7 @@ export default function ProfilePage() {
             Anggota pembangun kebiasaan positif 🌱
           </p>
 
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 mt-4">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 mt-4">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-100 dark:bg-[#1e293b] text-emerald-700 dark:text-[#aff33e] border border-transparent dark:border-[#aff33e]/30 text-xs font-bold">
               <Zap className="w-3.5 h-3.5 fill-emerald-500 dark:fill-[#aff33e]" />
               Level {user_level.level} ({user_level.total_xp} XP)
@@ -188,24 +193,65 @@ export default function ProfilePage() {
                 'inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-bold transition-colors duration-300',
                 isStreakLitToday
                   ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 border-orange-200/80 dark:border-orange-900/60'
+                  : isStreakFrozen
+                  ? 'bg-cyan-50 dark:bg-cyan-950/50 text-cyan-600 dark:text-cyan-300 border-cyan-300/90 dark:border-cyan-700/70'
                   : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 border-slate-200/90 dark:border-slate-700/80'
               )}
               title={
                 isStreakLitToday
                   ? 'Api streak menyala hari ini!'
+                  : isStreakFrozen
+                  ? 'Streak dibekukan kemarin dengan Perisai Beku! Selesaikan 1 kebiasaan hari ini untuk melanjutkan.'
                   : 'Selesaikan minimal 1 kebiasaan hari ini untuk menyalakan api streak'
               }
             >
-              <Flame
+              {isStreakFrozen ? (
+                <Snowflake className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-300" />
+              ) : (
+                <Flame
+                  className={cn(
+                    'w-3.5 h-3.5 transition-colors duration-300',
+                    isStreakLitToday
+                      ? 'text-orange-500 fill-orange-500'
+                      : 'text-slate-400 fill-slate-400 dark:text-slate-500 dark:fill-slate-500'
+                  )}
+                />
+              )}
+              {streak.current_streak} Hari Streak{isStreakFrozen ? ' (Beku)' : ''}
+            </span>
+            <Link
+              href="/app/shop"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition text-xs font-bold"
+              title="Buka Toko HabitGrow"
+            >
+              <Coins className="w-3.5 h-3.5 text-amber-500" />
+              {user_level.points ?? 0} Poin
+            </Link>
+            <Link
+              href="/app/shop"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border transition text-xs font-bold',
+                (streak.freeze_count ?? 0) > 0
+                  ? 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 border-cyan-200/80 dark:border-cyan-800/60 hover:bg-cyan-100 dark:hover:bg-cyan-900/50'
+                  : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 border-slate-200/90 dark:border-slate-700/80 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              )}
+              title={
+                (streak.freeze_count ?? 0) > 0
+                  ? 'Kelola Perisai Beku di Toko'
+                  : 'Perisai Beku habis / sudah terpakai — isi ulang di Toko'
+              }
+            >
+              <Shield
                 className={cn(
-                  'w-3.5 h-3.5 transition-colors duration-300',
-                  isStreakLitToday
-                    ? 'text-orange-500 fill-orange-500'
-                    : 'text-slate-400 fill-slate-400 dark:text-slate-500 dark:fill-slate-500'
+                  'w-3.5 h-3.5',
+                  (streak.freeze_count ?? 0) > 0
+                    ? 'text-cyan-500 fill-cyan-400/25'
+                    : 'text-slate-400 dark:text-slate-500'
                 )}
               />
-              {streak.current_streak} Hari Streak
-            </span>
+              {streak.freeze_count ?? 0}/{streak.max_freezes ?? 5}{' '}
+              {(streak.freeze_count ?? 0) > 0 ? 'Perisai Beku' : 'Perisai (Habis)'}
+            </Link>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-100 dark:bg-[#1e293b] text-teal-700 dark:text-teal-300 border border-transparent dark:border-teal-500/30 text-xs font-bold">
               <Trees className="w-3.5 h-3.5" />
               {tree.stage}

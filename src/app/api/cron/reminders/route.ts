@@ -153,16 +153,24 @@ async function handleReminders(request: Request) {
         const pendingHabits = todayHabits.filter((h) => !h.is_completed_today);
 
         if (globalStreak.currentStreak > 0 && completedTodayCount === 0 && pendingHabits.length > 0) {
+          const isFrozen = globalStreak.isFrozenYesterday;
+          const pushTitle = isFrozen
+            ? `❄️ Streak ${globalStreak.currentStreak} Hari Dibekukan Kemarin!`
+            : `🔥 Pertahankan Streak ${globalStreak.currentStreak} Hari!`;
+          const pushBody = isFrozen
+            ? `Perisai Beku menyelamatkan streakmu kemarin! Selesaikan "${pendingHabits[0].name}" hari ini agar streak berlanjut.`
+            : `Belum ada kebiasaan yang selesai hari ini (${pendingHabits[0].name}). Selesaikan minimal 1 kebiasaan agar streak tetap menyala!`;
+
           const pushRes = await WebPushService.sendPushToUser(adminSupabase, userId, {
-            title: `🔥 Pertahankan Streak ${globalStreak.currentStreak} Hari!`,
-            body: `Belum ada kebiasaan yang selesai hari ini (${pendingHabits[0].name}). Selesaikan minimal 1 kebiasaan agar streak tetap menyala!`,
+            title: pushTitle,
+            body: pushBody,
             url: '/app/dashboard',
             tag: 'habitgrow-streak-guard',
           });
 
           if (pushRes.success) {
             dispatchedCount++;
-            results.push({ userId, type: 'STREAK_DEFENSE' });
+            results.push({ userId, type: isFrozen ? 'STREAK_FROZEN_REMINDER' : 'STREAK_DEFENSE' });
           }
         }
       } catch (userErr) {

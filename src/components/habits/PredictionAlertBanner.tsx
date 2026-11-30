@@ -143,6 +143,7 @@ export function PredictionAlertBanner({ predictions }: PredictionAlertBannerProp
           (h) => h.id === prediction.habit_id
         );
         const xpEarned = targetHabit?.xp_reward || 10;
+        const pointsEarned = targetHabit?.points_reward ?? 10;
         const alreadyCompletedCount = previousSummary.today_habits.filter(
           (h) => h.is_completed_today
         ).length;
@@ -164,10 +165,12 @@ export function PredictionAlertBanner({ predictions }: PredictionAlertBannerProp
             ...previousSummary.streak,
             current_streak: newCurrentStreak,
             longest_streak: Math.max(previousSummary.streak.longest_streak, newCurrentStreak),
+            is_frozen_yesterday: false,
           },
           user_level: {
             ...previousSummary.user_level,
             total_xp: previousSummary.user_level.total_xp + xpEarned,
+            points: (previousSummary.user_level.points ?? 0) + pointsEarned,
           },
           today_habits: previousSummary.today_habits.map((h) =>
             h.id === prediction.habit_id ? { ...h, is_completed_today: true } : h
@@ -193,6 +196,7 @@ export function PredictionAlertBanner({ predictions }: PredictionAlertBannerProp
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['habits'] });
       queryClient.invalidateQueries({ queryKey: ['user-tree'] });
+      queryClient.invalidateQueries({ queryKey: ['shop'] });
 
       setTimeout(() => {
         handleDismiss(prediction.habit_id);
