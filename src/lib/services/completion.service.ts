@@ -53,7 +53,7 @@ export class CompletionService {
       { data: profileRecord },
       { data: allHabitsData, error: habitsError },
       { data: allCompletionsData },
-      { data: currentLevelRecord },
+      { data: currentLevelRecord, error: initialLevelReadError },
     ] = await Promise.all([
       supabase
         .from('profiles')
@@ -218,18 +218,26 @@ export class CompletionService {
     let finalLevelInfo = calculateLevel(finalTotalXp);
 
     let levelSaved = false;
-    let observedXp = currentLevelRecord?.total_xp ?? null;
-    let observedPoints = currentLevelRecord?.points ?? null;
+    let observedXp: number | null =
+      !initialLevelReadError && currentLevelRecord ? Number(currentLevelRecord.total_xp ?? 0) : null;
+    let observedPoints: number | null =
+      !initialLevelReadError && currentLevelRecord ? Number(currentLevelRecord.points ?? 0) : null;
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0 || observedXp === null) {
-        const { data: freshLevel } = await adminDb
+      if (attempt > 0 || observedXp === null || observedPoints === null) {
+        const { data: freshLevel, error: freshLevelError } = await adminDb
           .from('user_levels')
           .select('total_xp, points')
           .eq('user_id', userId)
           .maybeSingle();
 
+        // CRITICAL GUARD: Never treat a transient DB/network read error as "row missing (0 XP)"!
+        if (freshLevelError) {
+          continue;
+        }
+
         if (!freshLevel) {
+          // Row genuinely does not exist yet — use INSERT (never UPSERT) so PK constraint blocks any accidental overwrite
           finalTotalXp = totalXpDelta;
           finalTotalPoints = totalPointsDelta;
           finalLevelInfo = calculateLevel(finalTotalXp);
@@ -251,8 +259,8 @@ export class CompletionService {
         observedPoints = Number(freshLevel.points ?? 0);
       }
 
-      const prevXp = Number(observedXp ?? 0);
-      const prevPoints = Number(observedPoints ?? 0);
+      const prevXp = Number(observedXp);
+      const prevPoints = Number(observedPoints);
       finalTotalXp = prevXp + totalXpDelta;
       finalTotalPoints = prevPoints + totalPointsDelta;
       finalLevelInfo = calculateLevel(finalTotalXp);
@@ -276,23 +284,28 @@ export class CompletionService {
       }
     }
 
-    // Safety fallback if 3 concurrent retries still collided
+    // Safe fallback: ONLY update an existing row when the fresh read succeeds without error (NEVER blind upsert with 0!)
     if (!levelSaved) {
-      const { data: latest } = await adminDb
+      const { data: latest, error: latestError } = await adminDb
         .from('user_levels')
         .select('total_xp, points')
         .eq('user_id', userId)
         .maybeSingle();
-      finalTotalXp = Number(latest?.total_xp ?? 0) + totalXpDelta;
-      finalTotalPoints = Number(latest?.points ?? 0) + totalPointsDelta;
-      finalLevelInfo = calculateLevel(finalTotalXp);
-      await adminDb.from('user_levels').upsert({
-        user_id: userId,
-        level: finalLevelInfo.level,
-        total_xp: finalTotalXp,
-        points: finalTotalPoints,
-        updated_at: new Date().toISOString(),
-      });
+
+      if (!latestError && latest) {
+        finalTotalXp = Number(latest.total_xp ?? 0) + totalXpDelta;
+        finalTotalPoints = Number(latest.points ?? 0) + totalPointsDelta;
+        finalLevelInfo = calculateLevel(finalTotalXp);
+        await adminDb
+          .from('user_levels')
+          .update({
+            level: finalLevelInfo.level,
+            total_xp: finalTotalXp,
+            points: finalTotalPoints,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', userId);
+      }
     }
 
     return {
@@ -325,7 +338,7 @@ export class CompletionService {
     userId: string,
     completionId: string
   ): Promise<void> {
-    const [{ data: completion, error }, { data: levelRecord }] = await Promise.all([
+    const [{ data: completion, error }, { data: levelRecord, error: levelReadError }] = await Promise.all([
       supabase
         .from('habit_completions')
         .select('*')
@@ -355,12 +368,9 @@ export class CompletionService {
     ]);
 
     const pointsToDeduct = habitRow?.difficulty ? calculatePoints(habitRow.difficulty) : 0;
-    const newXp = Math.max(0, (levelRecord?.total_xp ?? 0) - completion.xp_earned);
-    const newPoints = Math.max(0, Number(levelRecord?.points ?? 0) - pointsToDeduct);
-    const { level } = calculateLevel(newXp);
     const evalDate = parseDateString(completion.date);
 
-    await Promise.all([
+    const writeOps: Array<PromiseLike<unknown>> = [
       adminDb.from('xp_transactions').insert({
         user_id: userId,
         source_type: 'habit_uncomplete',
@@ -368,15 +378,28 @@ export class CompletionService {
         amount: -completion.xp_earned,
         description: 'Pembatalan penyelesaian habit',
       }),
-      adminDb.from('user_levels').upsert({
-        user_id: userId,
-        level,
-        total_xp: newXp,
-        points: newPoints,
-        updated_at: new Date().toISOString(),
-      }),
       ConsistencyService.recalculateUserConsistencyAndTree(supabase, userId, evalDate),
       StreakService.calculateUserGlobalStreak(supabase, userId, evalDate),
-    ]);
+    ];
+
+    // Only adjust user_levels if read succeeded without error (never blind upsert with 0!)
+    if (!levelReadError && levelRecord) {
+      const newXp = Math.max(0, Number(levelRecord.total_xp ?? 0) - completion.xp_earned);
+      const newPoints = Math.max(0, Number(levelRecord.points ?? 0) - pointsToDeduct);
+      const { level } = calculateLevel(newXp);
+      writeOps.push(
+        adminDb
+          .from('user_levels')
+          .update({
+            level,
+            total_xp: newXp,
+            points: newPoints,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', userId)
+      );
+    }
+
+    await Promise.all(writeOps);
   }
 }
