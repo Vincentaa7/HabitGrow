@@ -8,9 +8,9 @@ import confetti from 'canvas-confetti';
 import { DashboardSummary } from '@/types';
 import { toDateString } from '@/lib/algorithms/schedule';
 import { cn } from '@/lib/utils';
+import { PointIcon } from '@/components/ui/PointIcon';
 import {
   Store,
-  Coins,
   Snowflake,
   Shield,
   ShoppingBag,
@@ -207,9 +207,9 @@ export default function ShopPage() {
           </div>
 
           {/* Wallet Pill */}
-          <div className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 dark:from-amber-950/40 dark:to-orange-950/30 border border-amber-200/80 dark:border-amber-800/60 shrink-0 self-start sm:self-auto">
-            <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm shadow-amber-500/30">
-              <Coins className="w-6 h-6" />
+          <div className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-br from-amber-50 to-yellow-50/80 dark:from-amber-950/45 dark:to-yellow-950/25 border border-amber-300/70 dark:border-amber-700/60 shrink-0 self-start sm:self-auto">
+            <div className="w-11 h-11 rounded-2xl bg-amber-100/80 dark:bg-amber-900/40 border border-amber-300/60 dark:border-amber-700/50 flex items-center justify-center shadow-xs">
+              <PointIcon className="w-7 h-7" />
             </div>
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700/80 dark:text-amber-400/80 block">
@@ -321,8 +321,8 @@ export default function ShopPage() {
               </div>
 
               {/* Price Badge */}
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-black text-sm shrink-0 self-start">
-                <Coins className="w-4 h-4 text-amber-500" />
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/45 dark:to-yellow-950/25 border border-amber-300/80 dark:border-amber-700/60 text-amber-700 dark:text-amber-300 font-black text-sm shrink-0 self-start">
+                <PointIcon className="w-4.5 h-4.5" />
                 <span>{shop.freeze_price} Poin</span>
               </div>
             </div>
@@ -414,7 +414,7 @@ export default function ShopPage() {
                   </>
                 ) : !canAfford ? (
                   <>
-                    <Coins className="w-4 h-4" />
+                    <PointIcon className="w-4 h-4 opacity-70" />
                     <span>Butuh {pointsNeeded} Poin Lagi</span>
                   </>
                 ) : (

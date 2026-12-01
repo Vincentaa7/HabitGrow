@@ -21,14 +21,13 @@ import {
   ChevronRight,
   Download,
   Flame,
-  Award,
   Shield,
   Store,
-  Coins,
   Snowflake,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { PointIcon } from '@/components/ui/PointIcon';
 import { usePwaInstall } from '@/hooks/use-pwa-install';
 
 export function Navbar() {
@@ -331,29 +330,31 @@ export function Navbar() {
                 </span>
               </Link>
 
-              {/* 3. Points Coin Badge -> Links to Shop */}
+              {/* 3. Points Token Badge -> Links to Shop */}
               <Link
                 href="/app/shop"
                 prefetch={true}
-                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition active:scale-95 group shadow-xs"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-gradient-to-r from-amber-50 to-yellow-50/90 dark:from-amber-950/50 dark:to-yellow-950/30 border border-amber-300/80 dark:border-amber-700/60 text-amber-700 dark:text-amber-300 hover:from-amber-100 hover:to-yellow-100/90 dark:hover:from-amber-900/60 dark:hover:to-yellow-900/40 transition active:scale-95 group shadow-xs"
                 title={`Saldo Poin: ${userPoints} Poin · Perisai Beku: ${freezeCount}/${maxFreezes} (Buka Toko)`}
               >
-                <Coins className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-amber-500 group-hover:scale-110 transition-transform stroke-[2.2]" />
-                <span className="font-black text-xs sm:text-sm tracking-tight">
-                  {userPoints}
+                <PointIcon className="w-4 h-4 sm:w-4.5 sm:h-4.5 group-hover:scale-110 group-hover:rotate-6 transition-transform duration-200" />
+                <span className="font-black text-xs sm:text-sm tracking-tight flex items-center gap-1">
+                  <span>{userPoints}</span>
+                  <span className="hidden sm:inline text-[11px] font-bold text-amber-600/80 dark:text-amber-400/80">
+                    Poin
+                  </span>
                 </span>
               </Link>
 
-              {/* 4. Level Medal Badge (Award ribbon badge — clear progression identity, distinct from currency) */}
+              {/* 4. Level Pill (Clean typography only: Lvl X, no icon) */}
               <Link
                 href="/app/tree"
                 prefetch={true}
-                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/60 transition active:scale-95 group shadow-xs"
+                className="flex items-center px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/60 transition active:scale-95 shadow-xs"
                 title={`Level ${userLevel} · Total ${userXp} XP (Lihat Pohon)`}
               >
-                <Award className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-violet-500 dark:text-violet-400 fill-violet-400/25 group-hover:scale-110 transition-transform stroke-[2.2]" />
-                <span className="font-black text-xs sm:text-sm tracking-tight flex items-center gap-0.5">
-                  <span className="hidden sm:inline text-[11px] font-bold text-violet-500/80 dark:text-violet-400/80">Lvl</span>
+                <span className="font-black text-xs sm:text-sm tracking-tight flex items-center gap-1">
+                  <span className="text-[11px] font-bold text-violet-500/85 dark:text-violet-400/85">Lvl</span>
                   <span>{userLevel}</span>
                 </span>
               </Link>

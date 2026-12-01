@@ -28,9 +28,9 @@ import {
   Sparkles,
   RefreshCw,
   Snowflake,
-  Coins,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { PointIcon } from '@/components/ui/PointIcon';
 import { hasAdminOrTestAccess } from '@/lib/auth/access';
 import { useBrowserNotifications } from '@/hooks/use-browser-notifications';
 import { usePwaInstall } from '@/hooks/use-pwa-install';
@@ -184,9 +184,8 @@ export default function ProfilePage() {
           </p>
 
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 mt-4">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-100 dark:bg-[#1e293b] text-emerald-700 dark:text-[#aff33e] border border-transparent dark:border-[#aff33e]/30 text-xs font-bold">
-              <Zap className="w-3.5 h-3.5 fill-emerald-500 dark:fill-[#aff33e]" />
-              Level {user_level.level} ({user_level.total_xp} XP)
+            <span className="inline-flex items-center px-3 py-1 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60 text-xs font-bold">
+              Lvl {user_level.level} ({user_level.total_xp} XP)
             </span>
             <span
               className={cn(
@@ -221,10 +220,10 @@ export default function ProfilePage() {
             </span>
             <Link
               href="/app/shop"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/45 dark:to-yellow-950/25 text-amber-700 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60 hover:from-amber-100 hover:to-yellow-100 dark:hover:from-amber-900/50 dark:hover:to-yellow-900/35 transition text-xs font-bold"
               title="Buka Toko HabitGrow"
             >
-              <Coins className="w-3.5 h-3.5 text-amber-500" />
+              <PointIcon className="w-4 h-4" />
               {user_level.points ?? 0} Poin
             </Link>
             <Link
