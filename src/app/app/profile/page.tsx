@@ -34,7 +34,12 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PointIcon } from '@/components/ui/PointIcon';
-import { compressAvatarImage } from '@/lib/utils/avatar-compress';
+import { AvatarCropModal } from '@/components/profile/AvatarCropModal';
+import {
+  AvatarCropParams,
+  compressAvatarImage,
+  validateRawAvatarFile,
+} from '@/lib/utils/avatar-compress';
 import { hasAdminOrTestAccess } from '@/lib/auth/access';
 import { useBrowserNotifications } from '@/hooks/use-browser-notifications';
 import { usePwaInstall } from '@/hooks/use-pwa-install';
@@ -62,6 +67,7 @@ export default function ProfilePage() {
   const [isSendingPush, setIsSendingPush] = useState<boolean>(false);
   const [isEvaluatingSaw, setIsEvaluatingSaw] = useState<boolean>(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState<boolean>(false);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [avatarImgError, setAvatarImgError] = useState<boolean>(false);
   const [avatarFeedback, setAvatarFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -90,17 +96,28 @@ export default function ProfilePage() {
     setAvatarImgError(false);
   }, [summary?.profile?.avatar_url]);
 
-  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFile = e.target.files?.[0];
     // Reset input value so selecting the same file again still triggers onChange
     e.target.value = '';
     if (!rawFile) return;
 
+    const rawError = validateRawAvatarFile(rawFile);
+    if (rawError) {
+      setAvatarFeedback({ type: 'error', message: rawError });
+      return;
+    }
+
+    setAvatarFeedback(null);
+    setPendingAvatarFile(rawFile);
+  };
+
+  const handleConfirmCroppedAvatar = async (rawFile: File, crop: AvatarCropParams) => {
     setIsUpdatingAvatar(true);
     setAvatarFeedback(null);
 
     try {
-      const compressedFile = await compressAvatarImage(rawFile);
+      const compressedFile = await compressAvatarImage(rawFile, crop);
       const formData = new FormData();
       formData.append('file', compressedFile);
 
@@ -117,6 +134,7 @@ export default function ProfilePage() {
       const newUrl: string = json.data.avatar_url;
       const kbSize = Math.max(1, Math.round((json.data.size_bytes || compressedFile.size) / 1024));
 
+      setPendingAvatarFile(null);
       setAvatarImgError(false);
       queryClient.setQueryData<DashboardSummary>(['dashboard-summary'], (prev) =>
         prev
@@ -139,6 +157,7 @@ export default function ProfilePage() {
         setAvatarFeedback((curr) => (curr?.type === 'success' ? null : curr));
       }, 4500);
     } catch (err: unknown) {
+      setPendingAvatarFile(null);
       setAvatarFeedback({
         type: 'error',
         message: err instanceof Error ? err.message : 'Gagal memperbarui foto profil.',
@@ -766,6 +785,16 @@ export default function ProfilePage() {
           </button>
         </div>
       )}
+
+      {/* Interactive Avatar Crop & Zoom Modal */}
+      <AvatarCropModal
+        file={pendingAvatarFile}
+        isSubmitting={isUpdatingAvatar}
+        onCancel={() => {
+          if (!isUpdatingAvatar) setPendingAvatarFile(null);
+        }}
+        onConfirm={handleConfirmCroppedAvatar}
+      />
     </div>
   );
 }

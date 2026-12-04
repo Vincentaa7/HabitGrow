@@ -5,6 +5,7 @@ import {
   detectAvatarMagicBytes,
   validateAvatarPayload,
 } from '../avatar-validation';
+import { computeAvatarDrawRect } from '../avatar-compress';
 
 describe('Avatar Magic Bytes & Payload Validation', () => {
   it('accepts valid WebP binary headers', () => {
@@ -59,5 +60,34 @@ describe('Avatar Magic Bytes & Payload Validation', () => {
     const res = validateAvatarPayload(hugeJpeg);
     expect(res.valid).toBe(false);
     expect(res.error).toContain('512 KB');
+  });
+});
+
+describe('computeAvatarDrawRect (Drag & Zoom Crop Geometry)', () => {
+  it('covers square viewport evenly at 1x zoom for landscape images and allows horizontal pan', () => {
+    // 1000x500 landscape in 260x260 viewport => baseScale = 260/500 = 0.52 => rendered 520x260
+    const rect = computeAvatarDrawRect(1000, 500, 1, 0, 0, 260);
+    expect(rect.renderedWidth).toBeCloseTo(520);
+    expect(rect.renderedHeight).toBeCloseTo(260);
+    expect(rect.maxOffsetX).toBeCloseTo(130);
+    expect(rect.maxOffsetY).toBeCloseTo(0);
+    expect(rect.imgLeft).toBeCloseTo(-130);
+    expect(rect.imgTop).toBeCloseTo(0);
+  });
+
+  it('clamps out-of-bounds pan offsets so no blank margin ever appears in the circle', () => {
+    // Portrait 400x800 at 2x zoom in 260x260 => rendered 520x1040, maxOffsetX = 130, maxOffsetY = 390
+    const rect = computeAvatarDrawRect(400, 800, 2, 999, -999, 260);
+    expect(rect.clampedOffsetX).toBeCloseTo(130);
+    expect(rect.clampedOffsetY).toBeCloseTo(-390);
+    expect(rect.imgLeft).toBeCloseTo(0);
+    expect(rect.imgTop + rect.renderedHeight).toBeCloseTo(260);
+  });
+
+  it('clamps zoom strictly within [1, 3]', () => {
+    const low = computeAvatarDrawRect(500, 500, 0.2, 0, 0, 260);
+    const high = computeAvatarDrawRect(500, 500, 9.0, 0, 0, 260);
+    expect(low.renderedWidth).toBeCloseTo(260);
+    expect(high.renderedWidth).toBeCloseTo(780);
   });
 });
