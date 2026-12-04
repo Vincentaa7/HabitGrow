@@ -1,9 +1,9 @@
 // src/app/app/profile/page.tsx
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DashboardSummary } from '@/types';
 import { toDateString } from '@/lib/algorithms/schedule';
 import { useTheme } from '@/components/providers/ThemeProvider';
@@ -28,14 +28,20 @@ import {
   Sparkles,
   RefreshCw,
   Snowflake,
+  Camera,
+  Trash2,
+  Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PointIcon } from '@/components/ui/PointIcon';
+import { compressAvatarImage } from '@/lib/utils/avatar-compress';
 import { hasAdminOrTestAccess } from '@/lib/auth/access';
 import { useBrowserNotifications } from '@/hooks/use-browser-notifications';
 import { usePwaInstall } from '@/hooks/use-pwa-install';
 
 export default function ProfilePage() {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { theme, setTheme } = useTheme();
   const { isInstallable, isInstalled, promptInstall } = usePwaInstall();
   const {
@@ -55,6 +61,9 @@ export default function ProfilePage() {
   const [pushCountdown, setPushCountdown] = useState<number>(0);
   const [isSendingPush, setIsSendingPush] = useState<boolean>(false);
   const [isEvaluatingSaw, setIsEvaluatingSaw] = useState<boolean>(false);
+  const [isUpdatingAvatar, setIsUpdatingAvatar] = useState<boolean>(false);
+  const [avatarImgError, setAvatarImgError] = useState<boolean>(false);
+  const [avatarFeedback, setAvatarFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Countdown timer effect
   useEffect(() => {
@@ -75,6 +84,111 @@ export default function ProfilePage() {
       return json.data;
     },
   });
+
+  // Reset image error flag whenever avatar URL updates
+  useEffect(() => {
+    setAvatarImgError(false);
+  }, [summary?.profile?.avatar_url]);
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    // Reset input value so selecting the same file again still triggers onChange
+    e.target.value = '';
+    if (!rawFile) return;
+
+    setIsUpdatingAvatar(true);
+    setAvatarFeedback(null);
+
+    try {
+      const compressedFile = await compressAvatarImage(rawFile);
+      const formData = new FormData();
+      formData.append('file', compressedFile);
+
+      const res = await fetch('/api/profile/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || 'Gagal mengunggah foto profil.');
+      }
+
+      const newUrl: string = json.data.avatar_url;
+      const kbSize = Math.max(1, Math.round((json.data.size_bytes || compressedFile.size) / 1024));
+
+      setAvatarImgError(false);
+      queryClient.setQueryData<DashboardSummary>(['dashboard-summary'], (prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                avatar_url: newUrl,
+              },
+            }
+          : prev
+      );
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+
+      setAvatarFeedback({
+        type: 'success',
+        message: `Foto profil diperbarui (${kbSize} KB WebP hemat ruang)!`,
+      });
+      setTimeout(() => {
+        setAvatarFeedback((curr) => (curr?.type === 'success' ? null : curr));
+      }, 4500);
+    } catch (err: unknown) {
+      setAvatarFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui foto profil.',
+      });
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
+  const handleDeleteAvatar = async () => {
+    setIsUpdatingAvatar(true);
+    setAvatarFeedback(null);
+
+    try {
+      const res = await fetch('/api/profile/avatar', { method: 'DELETE' });
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || 'Gagal menghapus foto profil.');
+      }
+
+      queryClient.setQueryData<DashboardSummary>(['dashboard-summary'], (prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                avatar_url: null,
+              },
+            }
+          : prev
+      );
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+
+      setAvatarFeedback({
+        type: 'success',
+        message: 'Foto profil dihapus dan dikembalikan ke inisial.',
+      });
+      setTimeout(() => {
+        setAvatarFeedback((curr) => (curr?.type === 'success' ? null : curr));
+      }, 4000);
+    } catch (err: unknown) {
+      setAvatarFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menghapus foto profil.',
+      });
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
 
   const canAccessAdminFeatures = summary
     ? (summary.profile.has_admin_tools_access ??
@@ -171,17 +285,95 @@ export default function ProfilePage() {
   return (
     <div className="max-w-3xl mx-auto space-y-8">
       {/* Profile Header */}
-      <div className="p-8 rounded-3xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-[#1e293b] shadow-sm flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
-        <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-400 text-white flex items-center justify-center text-3xl font-black shadow-lg shadow-emerald-500/20">
-          {profile.display_name?.charAt(0).toUpperCase() || 'H'}
-        </div>
-        <div className="flex-1 min-w-0">
-          <h2 className="text-2xl font-black text-slate-900 dark:text-white">
-            {profile.display_name || 'Pengguna HabitGrow'}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Anggota pembangun kebiasaan positif 🌱
-          </p>
+      <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-[#1e293b] shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
+          {/* Interactive Avatar Picker */}
+          <div className="flex flex-col items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handleAvatarFileChange}
+            />
+            <button
+              type="button"
+              disabled={isUpdatingAvatar}
+              onClick={() => fileInputRef.current?.click()}
+              className="relative group w-24 h-24 rounded-full focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:focus:ring-[#aff33e] focus:ring-offset-2 dark:focus:ring-offset-[#0f172a] cursor-pointer disabled:cursor-wait"
+              title="Klik untuk mengganti foto profil"
+              aria-label="Ubah foto profil"
+            >
+              <div className="w-24 h-24 rounded-full overflow-hidden bg-gradient-to-tr from-emerald-600 to-teal-400 text-white flex items-center justify-center text-3xl font-black shadow-lg shadow-emerald-500/20 ring-2 ring-white dark:ring-[#1e293b]">
+                {profile.avatar_url && !avatarImgError ? (
+                  <img
+                    src={profile.avatar_url}
+                    alt={profile.display_name || 'Foto Profil'}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarImgError(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span>{profile.display_name?.charAt(0).toUpperCase() || 'H'}</span>
+                )}
+              </div>
+
+              {/* Hover / Loading Overlay */}
+              <div
+                className={cn(
+                  'absolute inset-0 rounded-full bg-slate-950/55 flex flex-col items-center justify-center text-white text-[11px] font-bold transition-opacity duration-200',
+                  isUpdatingAvatar ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                )}
+              >
+                {isUpdatingAvatar ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <>
+                    <Camera className="w-4 h-4 mb-0.5" />
+                    <span>Ubah</span>
+                  </>
+                )}
+              </div>
+
+              {/* Corner Camera Pill */}
+              <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-emerald-600 dark:bg-[#aff33e] text-white dark:text-[#0f172a] border-2 border-white dark:border-[#0f172a] flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform">
+                <Camera className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isUpdatingAvatar}
+                onClick={() => fileInputRef.current?.click()}
+                className="text-[11px] font-bold text-emerald-600 dark:text-[#aff33e] hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {profile.avatar_url ? 'Ganti Foto' : 'Upload Foto'}
+              </button>
+              {profile.avatar_url && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-700">&middot;</span>
+                  <button
+                    type="button"
+                    disabled={isUpdatingAvatar}
+                    onClick={handleDeleteAvatar}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-rose-500 hover:text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Hapus</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <h2 className="text-2xl font-black text-slate-900 dark:text-white">
+              {profile.display_name || 'Pengguna HabitGrow'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Anggota pembangun kebiasaan positif 🌱
+            </p>
 
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 mt-4">
             <span className="inline-flex items-center px-3 py-1 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60 text-xs font-bold">
@@ -256,7 +448,26 @@ export default function ProfilePage() {
               {tree.stage}
             </span>
           </div>
+          </div>
         </div>
+
+        {avatarFeedback && (
+          <div
+            className={cn(
+              'p-3 rounded-2xl border flex items-center gap-2 text-xs font-semibold animate-in fade-in duration-200',
+              avatarFeedback.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300'
+            )}
+          >
+            {avatarFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{avatarFeedback.message}</span>
+          </div>
+        )}
       </div>
 
       {/* Preferences & Theme Switcher (PRD Section 39 & 40) */}
