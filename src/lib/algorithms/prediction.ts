@@ -40,12 +40,16 @@ const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu
 
 /**
  * Bobot Kriteria Metode Simple Additive Weighting (SAW) untuk SPK Retensi Kebiasaan:
- * W1 (30%): Tingkat Terlewat 14 Hari Terakhir (Recent Miss Rate)
- * W2 (25%): Kerentanan Historis Hari Terkait (Day-of-Week Vulnerability)
- * W3 (15%): Beban Kognitif / Kesulitan Tugas Hari Ini (Daily Workload Fatigue)
- * W4 (15%): Maturitas / Kerentanan Usia Kebiasaan (Habit Maturity & Fragility)
- * W5 (15%): Pola Penundaan Larut Malam (Late Hour Procrastination)
- * Total Bobot W = 1.00 (100%)
+ * - W1 (30%): Tingkat Terlewat 14 Hari Terakhir (Recent Miss Rate)
+ * - W2 (25%): Kerentanan Historis Hari Terkait (Day-of-Week Vulnerability)
+ * - W3 (15%): Beban Kognitif / Kesulitan Tugas Hari Ini (Daily Workload Fatigue)
+ * - W4 (15%): Maturitas / Kerentanan Usia Kebiasaan (Habit Maturity & Fragility)
+ * - W5 (15%): Pola Penundaan Larut Malam (Late Hour Procrastination)
+ * Total Bobot W = 1.00 (100%).
+ *
+ * Catatan Kalibrasi:
+ * Nilai bobot berikut merupakan parameter rancangan awal (Direct Rating 3 Tier Perilaku)
+ * yang diekstrak terpusat agar siap dikalibrasi menggunakan hasil kuesioner responden.
  */
 export const SAW_WEIGHTS = {
   MISS_RATE: 0.30,
@@ -53,7 +57,75 @@ export const SAW_WEIGHTS = {
   WORKLOAD: 0.15,
   MATURITY: 0.15,
   LATE_HOUR: 0.15,
-};
+} as const;
+
+/**
+ * Bobot poin kesulitan kebiasaan untuk menghitung total beban kognitif harian (C3).
+ */
+export const HABIT_DIFFICULTY_POINTS = {
+  EASY: 1,
+  MEDIUM: 2,
+  HARD: 3,
+} as const;
+
+/**
+ * Batas atas poin kesulitan harian (C3) untuk normalisasi skala tetap [0, 1].
+ * Nilai 16 poin merupakan parameter rancangan awal yang siap dikalibrasi
+ * berdasarkan hasil kuesioner responden.
+ */
+export const MAX_DAILY_WORKLOAD_POINTS = 16;
+
+/**
+ * Skala ordinal baku (1–4, dinormalisasi rating / 4) untuk kriteria C4 (Habit Maturity & Fragility),
+ * selaras dengan fase pembentukan kebiasaan pada literatur Singh et al. (2024):
+ * - 14–21 hari  -> ordinal 4 -> 1.00 (fase awal pasca-observasi / minggu ke-3)
+ * - 22–30 hari  -> ordinal 3 -> 0.75 (fase adaptasi bulan pertama / minggu ke-4)
+ * - 31–59 hari  -> ordinal 2 -> 0.50 (fase penguatan rutinitas / bulan ke-2)
+ * - >= 60 hari  -> ordinal 1 -> 0.25 (fase kebiasaan mapan / automaticity)
+ */
+export const C4_MATURITY_ORDINAL_MAX = 4;
+
+/**
+ * Skala ordinal baku (0–4, dinormalisasi rating / 4) untuk kriteria C5 (Late Hour Procrastination),
+ * dihitung dengan penalti per kejadian penyelesaian dalam jendela 14 hari:
+ * - < 12:00       (Pagi)        -> ordinal 0 -> 0.00
+ * - 12:00–15:59   (Siang)       -> ordinal 1 -> 0.25
+ * - 16:00–19:59   (Sore)        -> ordinal 2 -> 0.50
+ * - 20:00–21:59   (Malam)       -> ordinal 3 -> 0.75
+ * - >= 22:00      (Larut Malam) -> ordinal 4 -> 1.00
+ */
+export const C5_LATE_HOUR_ORDINAL_MAX = 4;
+
+/**
+ * Nilai fallback netral C5 (ordinal tengah 2/4 = 0.50) apabila belum terdapat log
+ * penyelesaian (0 completion) dalam jendela 14 hari terakhir, sehingga tidak berasumsi
+ * ekstrem sebagai pengerjaan pagi (0.00) maupun larut malam (1.00).
+ */
+export const C5_NO_COMPLETION_FALLBACK = 2 / C5_LATE_HOUR_ORDINAL_MAX;
+
+/**
+ * Memetakan usia kebiasaan (dalam hari) ke skor kerentanan C4 pada skala ordinal 1–4 ternormalisasi (rating / 4).
+ * Usia < 14 hari tetap dipetakan pada kerentanan tertinggi (1.00) untuk konsistensi helper internal,
+ * sementara aktivasi intervensi pada produksi dijaga oleh isHabitEligibleForPrediction (>= 14 hari).
+ */
+export function getMaturityFragilityScore(daysSinceCreation: number): number {
+  if (daysSinceCreation <= 21) return 4 / C4_MATURITY_ORDINAL_MAX; // 1.00 (14–21 hari)
+  if (daysSinceCreation <= 30) return 3 / C4_MATURITY_ORDINAL_MAX; // 0.75 (22–30 hari)
+  if (daysSinceCreation <= 59) return 2 / C4_MATURITY_ORDINAL_MAX; // 0.50 (31–59 hari)
+  return 1 / C4_MATURITY_ORDINAL_MAX; // 0.25 (>= 60 hari)
+}
+
+/**
+ * Memetakan jam lokal penyelesaian (0–23) ke skor penalti penundaan C5
+ * pada skala ordinal 0–4 ternormalisasi (rating / 4).
+ */
+export function getLateHourPenaltyScore(hour: number): number {
+  if (hour >= 22) return 4 / C5_LATE_HOUR_ORDINAL_MAX; // 1.00 (Larut Malam: >= 22:00)
+  if (hour >= 20) return 3 / C5_LATE_HOUR_ORDINAL_MAX; // 0.75 (Malam: 20:00–21:59)
+  if (hour >= 16) return 2 / C5_LATE_HOUR_ORDINAL_MAX; // 0.50 (Sore: 16:00–19:59)
+  if (hour >= 12) return 1 / C5_LATE_HOUR_ORDINAL_MAX; // 0.25 (Siang: 12:00–15:59)
+  return 0 / C5_LATE_HOUR_ORDINAL_MAX; // 0.00 (Pagi: < 12:00)
+}
 
 /**
  * Mengekstrak jam lokal (0-23) dari timestamp ISO berdasarkan zona waktu pengguna.
@@ -185,15 +257,15 @@ export function predictHabitFailureRisk(input: PredictionInput): HabitRiskPredic
     sameWeekdayScheduledCount > 0 ? sameWeekdayMissedCount / sameWeekdayScheduledCount : 0.0;
 
   // --- Kriteria 3: Beban Kognitif Harian Hari Ini (C3) ---
-  // Batas normalisasi beban kognitif maksimal 16 poin kesulitan harian
-  const c3_workload = Math.min(1.0, Math.max(0.0, totalDifficultyPointsToday / 16));
+  // Normalisasi terhadap batas atas beban kognitif harian terpusat (MAX_DAILY_WORKLOAD_POINTS = 16)
+  const c3_workload = Math.min(1.0, Math.max(0.0, totalDifficultyPointsToday / MAX_DAILY_WORKLOAD_POINTS));
 
   // --- Kriteria 4: Maturitas & Kerentanan Usia Kebiasaan (C4) ---
-  // Evaluasi dimulai setelah masa observasi 14 hari (daysSinceCreation >= 14):
-  // - 14 s/d 20 hari (< 21 hari): 0.85 (Fase Rawan Awal Pasca-Observasi / Minggu ke-3)
-  // - 21 s/d 29 hari (< 30 hari): 0.65 (Fase Adaptasi Menengah / Minggu ke-4)
-  // - 30 s/d 59 hari (< 60 hari): 0.35 (Fase Penguatan Rutinitas / Bulan ke-2)
-  // - >= 60 hari (2 bulan+):      0.12 (Fase Kebiasaan Mapan / Automaticity)
+  // Skala ordinal baku 1–4 ternormalisasi (rating / 4), selaras dengan Singh et al. (2024):
+  // - 14–21 hari : ordinal 4 -> 1.00 (Fase Rawan Awal Pasca-Observasi / Minggu ke-3)
+  // - 22–30 hari : ordinal 3 -> 0.75 (Fase Adaptasi Bulan Pertama / Minggu ke-4)
+  // - 31–59 hari : ordinal 2 -> 0.50 (Fase Penguatan Rutinitas / Bulan ke-2)
+  // - >= 60 hari : ordinal 1 -> 0.25 (Fase Kebiasaan Mapan / Automaticity)
   const createdDate = habit.created_at
     ? getDateInTimezone(habit.created_at, timezone)
     : new Date(startDate);
@@ -203,39 +275,28 @@ export function predictHabitFailureRisk(input: PredictionInput): HabitRiskPredic
     Math.round((evalDate.getTime() - createdDate.getTime()) / (1000 * 3600 * 24))
   );
 
-  let c4_maturity = 0.12;
-  if (daysSinceCreation < 21) {
-    c4_maturity = 0.85; // sangat rentan pada minggu ke-3 pasca-observasi (14-20 hari)
-  } else if (daysSinceCreation < 30) {
-    c4_maturity = 0.65; // fase adaptasi menengah (21-29 hari)
-  } else if (daysSinceCreation < 60) {
-    c4_maturity = 0.35; // fase penguatan rutinitas (30-59 hari)
-  } else {
-    c4_maturity = 0.12; // kebiasaan mapan (>= 60 hari)
-  }
+  const c4_maturity = getMaturityFragilityScore(daysSinceCreation);
 
   // --- Kriteria 5: Pola Penundaan Larut Malam (C5) ---
-  // Menggunakan metode Per-Completion Penalty: setiap riwayat penyelesaian dalam 14 hari terakhir
-  // dipetakan lebih dulu ke skor risiko jamnya (0.15 / 0.40 / 0.65 / 0.85), lalu dirata-ratakan.
-  // Hal ini mencegah distorsi rata-rata jam (misal: jam 07:00 pagi dan 23:00 malam saling menetralkan jadi 15:00 sore).
+  // Metode Per-Completion Penalty pada skala ordinal baku 0–4 ternormalisasi (rating / 4):
+  // setiap riwayat penyelesaian dalam 14 hari terakhir dipetakan lebih dulu ke skor penalti jam lokalnya
+  // (0.00 / 0.25 / 0.50 / 0.75 / 1.00), lalu dirata-ratakan.
+  // Mencegah distorsi rata-rata jam mentah (misal: jam 07:00 pagi dan 23:00 malam saling menetralkan jadi 15:00 siang).
   const recentCompletions = completions.filter((c) => {
     const cDate = parseDateString(c.date);
     const diff = Math.round((evalDate.getTime() - cDate.getTime()) / (1000 * 3600 * 24));
     return diff >= 0 && diff <= 14;
   });
 
-  let c5_lateHour = 0.15;
+  let c5_lateHour = C5_NO_COMPLETION_FALLBACK;
   if (recentCompletions.length > 0) {
     // Model tenggat (deadline) harian: setiap centang dicatat pada tanggal lokal saat diklik,
-    // dan tenggat kebiasaan untuk tanggal tersebut adalah pukul 23:59 di hari yang sama.
-    // Maka jam 00:35 berarti kebiasaan hari itu dikerjakan PALING AWAL (sisa waktu ~23 jam),
-    // bukan penundaan. Jam 0-23 dinilai per kejadian: semakin besar jam, semakin tinggi skor penundaannya.
+    // dengan tenggat pukul 23:59 di hari yang sama.
+    // Maka jam < 12:00 (dini hari / pagi) berarti dikerjakan paling awal (penalti 0.00),
+    // sedangkan >= 22:00 berarti < 2 jam sebelum tenggat (penalti 1.00).
     const penaltyScores = recentCompletions.map((c) => {
       const hour = getHourInTimezone(c.completed_at, timezone);
-      if (hour >= 22) return 0.85; // dikerjakan < 2 jam sebelum tenggat tengah malam
-      if (hour >= 20) return 0.65;
-      if (hour >= 16) return 0.40;
-      return 0.15; // dikerjakan jauh sebelum tenggat (dini hari / pagi / siang)
+      return getLateHourPenaltyScore(hour);
     });
     c5_lateHour = penaltyScores.reduce((acc, s) => acc + s, 0) / penaltyScores.length;
   }
@@ -254,10 +315,10 @@ export function predictHabitFailureRisk(input: PredictionInput): HabitRiskPredic
 
   // Menentukan Faktor Kriteria Dominan Penyebab Risiko
   const maturityFactorLabel =
-    daysSinceCreation < 30
-      ? 'Kebiasaan masih dalam fase adaptasi pasca-observasi (< 30 hari)'
-      : daysSinceCreation < 60
-      ? 'Kebiasaan dalam fase penguatan rutinitas (< 60 hari)'
+    daysSinceCreation <= 30
+      ? 'Kebiasaan masih dalam fase adaptasi pasca-observasi (≤ 30 hari)'
+      : daysSinceCreation <= 59
+      ? 'Kebiasaan dalam fase penguatan rutinitas (31–59 hari)'
       : 'Faktor pemeliharaan rutinitas jangka panjang';
 
   const weightedContributions = [

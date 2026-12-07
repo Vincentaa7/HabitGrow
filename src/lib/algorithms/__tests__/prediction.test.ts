@@ -1,6 +1,14 @@
 // src/lib/algorithms/__tests__/prediction.test.ts
 import { describe, it, expect } from 'vitest';
-import { predictHabitFailureRisk, isHabitEligibleForPrediction } from '../prediction';
+import {
+  predictHabitFailureRisk,
+  isHabitEligibleForPrediction,
+  MAX_DAILY_WORKLOAD_POINTS,
+  C5_NO_COMPLETION_FALLBACK,
+  SAW_WEIGHTS,
+  getMaturityFragilityScore,
+  getLateHourPenaltyScore,
+} from '../prediction';
 import { Habit, HabitSchedule } from '@/types/database';
 import { didScheduleExpand, toDateString } from '../schedule';
 
@@ -85,7 +93,7 @@ describe('predictHabitFailureRisk', () => {
       totalDifficultyPointsToday: 14, // high workload
     });
 
-    expect(prediction.factor_breakdown.late_hour_score).toBe(85);
+    expect(prediction.factor_breakdown.late_hour_score).toBe(100);
     expect(prediction.failure_probability).toBeGreaterThanOrEqual(65);
     expect(prediction.suggested_action.type).toBe('LOWER_TARGET');
     expect(prediction.suggested_action.suggested_target_value).toBe(10);
@@ -99,7 +107,7 @@ describe('predictHabitFailureRisk', () => {
       name: 'Membaca Buku',
       target_value: 1,
       target_unit: 'sesi',
-      created_at: '2026-09-08T00:00:00Z', // 16 days old (in 14-20 day early post-baseline window)
+      created_at: '2026-09-08T00:00:00Z', // 16 days old (in 14-21 day early post-baseline window)
     };
 
     const prediction = predictHabitFailureRisk({
@@ -168,10 +176,20 @@ describe('predictHabitFailureRisk', () => {
     expect(prediction.suggested_action.message).toContain('500 ml');
   });
 
-  it('assigns C4 maturity score across all 4 post-baseline tiers (14-20d, 21-29d, 30-59d, >=60d)', () => {
+  it('assigns C4 maturity score across all 4 normalized ordinal tiers (14-21d, 22-30d, 31-59d, >=60d)', () => {
     const evalDate = new Date(2026, 8, 25); // Sept 25, 2026
 
-    // Tier 1: 15 days old (14-20 days) -> 0.85 (85%)
+    // Boundary check via pure helper (including < 14 days internal consistency)
+    expect(getMaturityFragilityScore(5)).toBe(1.0);
+    expect(getMaturityFragilityScore(14)).toBe(1.0);
+    expect(getMaturityFragilityScore(21)).toBe(1.0);
+    expect(getMaturityFragilityScore(22)).toBe(0.75);
+    expect(getMaturityFragilityScore(30)).toBe(0.75);
+    expect(getMaturityFragilityScore(31)).toBe(0.5);
+    expect(getMaturityFragilityScore(59)).toBe(0.5);
+    expect(getMaturityFragilityScore(60)).toBe(0.25);
+
+    // Tier 1: 15 days old (14-21 days) -> ordinal 4/4 = 1.00 (100%)
     const tier1 = predictHabitFailureRisk({
       habit: { ...baseHabit, created_at: '2026-09-10T00:00:00Z' },
       schedules,
@@ -180,9 +198,9 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(tier1.factor_breakdown.maturity_score).toBe(85);
+    expect(tier1.factor_breakdown.maturity_score).toBe(100);
 
-    // Tier 2: 24 days old (21-29 days) -> 0.65 (65%)
+    // Tier 2: 24 days old (22-30 days) -> ordinal 3/4 = 0.75 (75%)
     const tier2 = predictHabitFailureRisk({
       habit: { ...baseHabit, created_at: '2026-09-01T00:00:00Z' },
       schedules,
@@ -191,9 +209,9 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(tier2.factor_breakdown.maturity_score).toBe(65);
+    expect(tier2.factor_breakdown.maturity_score).toBe(75);
 
-    // Tier 3: 40 days old (30-59 days) -> 0.35 (35%)
+    // Tier 3: 40 days old (31-59 days) -> ordinal 2/4 = 0.50 (50%)
     const tier3 = predictHabitFailureRisk({
       habit: { ...baseHabit, created_at: '2026-08-16T00:00:00Z' },
       schedules,
@@ -202,9 +220,9 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(tier3.factor_breakdown.maturity_score).toBe(35);
+    expect(tier3.factor_breakdown.maturity_score).toBe(50);
 
-    // Tier 4: 65 days old (>= 60 days) -> 0.12 (12%)
+    // Tier 4: 65 days old (>= 60 days) -> ordinal 1/4 = 0.25 (25%)
     const tier4 = predictHabitFailureRisk({
       habit: { ...baseHabit, created_at: '2026-07-22T00:00:00Z' },
       schedules,
@@ -213,14 +231,26 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(tier4.factor_breakdown.maturity_score).toBe(12);
+    expect(tier4.factor_breakdown.maturity_score).toBe(25);
   });
 
-  it('accurately evaluates C5 late_hour_score from UTC timestamps using Indonesian timezone (WIB)', () => {
+  it('accurately evaluates C5 late_hour_score across all 5 ordinal categories using Indonesian timezone (WIB)', () => {
     const evalDate = new Date(2026, 8, 25); // Sept 25, 2026
 
+    // Pure helper check across all 5 ordinal buckets (0/4 .. 4/4)
+    expect(getLateHourPenaltyScore(0)).toBe(0.0);
+    expect(getLateHourPenaltyScore(11)).toBe(0.0);
+    expect(getLateHourPenaltyScore(12)).toBe(0.25);
+    expect(getLateHourPenaltyScore(15)).toBe(0.25);
+    expect(getLateHourPenaltyScore(16)).toBe(0.5);
+    expect(getLateHourPenaltyScore(19)).toBe(0.5);
+    expect(getLateHourPenaltyScore(20)).toBe(0.75);
+    expect(getLateHourPenaltyScore(21)).toBe(0.75);
+    expect(getLateHourPenaltyScore(22)).toBe(1.0);
+    expect(getLateHourPenaltyScore(23)).toBe(1.0);
+
     // Case A: User completes at 22:30 WIB -> stored in DB as 15:30:00.000Z (UTC)
-    // Should be detected as 22:30 (score 85), NOT 15:30 afternoon (score 15)
+    // Should be detected as 22:30 Larut Malam (ordinal 4/4 -> score 100), NOT 15:30 Siang (25)
     const lateNightWib = predictHabitFailureRisk({
       habit: baseHabit,
       schedules,
@@ -237,10 +267,10 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(lateNightWib.factor_breakdown.late_hour_score).toBe(85);
+    expect(lateNightWib.factor_breakdown.late_hour_score).toBe(100);
 
     // Case B: User completes at 06:00 morning WIB -> stored in DB as 23:00:00.000Z previous day (UTC)
-    // Should be detected as 06:00 morning (score 15), NOT 23:00 late night (score 85)
+    // Should be detected as 06:00 Pagi (ordinal 0/4 -> score 0), NOT 23:00 Larut Malam (100)
     const earlyMorningWib = predictHabitFailureRisk({
       habit: baseHabit,
       schedules,
@@ -257,11 +287,10 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(earlyMorningWib.factor_breakdown.late_hour_score).toBe(15);
+    expect(earlyMorningWib.factor_breakdown.late_hour_score).toBe(0);
 
     // Case C: User completes the NEW day's habit right after midnight (00:35 WIB, date = new day)
-    // The deadline for that date is 23:59, so this is the EARLIEST possible completion (~23h before deadline)
-    // Should be scored as low procrastination risk (score 15), NOT as late night (score 85)
+    // Deadline is 23:59 that day, so 00:35 is Pagi (< 12:00 -> ordinal 0/4 = 0)
     const justAfterMidnightWib = predictHabitFailureRisk({
       habit: baseHabit,
       schedules,
@@ -278,28 +307,103 @@ describe('predictHabitFailureRisk', () => {
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(justAfterMidnightWib.factor_breakdown.late_hour_score).toBe(15);
+    expect(justAfterMidnightWib.factor_breakdown.late_hour_score).toBe(0);
 
-    // Case D: Mixed early morning (3x 07:00 WIB -> 0.15) and late night (3x 23:00 WIB -> 0.85)
-    // Per-Completion Penalty averages the penalty scores: (0.15*3 + 0.85*3) / 6 = 0.50 (50%),
-    // instead of averaging raw hours to 15:00 afternoon (15%).
-    const mixedMorningAndNight = predictHabitFailureRisk({
+    // Case D: Zero completions in 14-day window falls back to neutral midpoint (ordinal 2/4 = 0.50 -> 50)
+    const noCompletionsFallback = predictHabitFailureRisk({
       habit: baseHabit,
       schedules,
-      completions: [
-        { habit_id: 'habit-1', date: '2026-09-24', completed_at: '2026-09-24T07:00:00+07:00', value: 20 },
-        { habit_id: 'habit-1', date: '2026-09-23', completed_at: '2026-09-23T07:00:00+07:00', value: 20 },
-        { habit_id: 'habit-1', date: '2026-09-22', completed_at: '2026-09-22T07:00:00+07:00', value: 20 },
-        { habit_id: 'habit-1', date: '2026-09-21', completed_at: '2026-09-21T23:00:00+07:00', value: 20 },
-        { habit_id: 'habit-1', date: '2026-09-20', completed_at: '2026-09-20T23:00:00+07:00', value: 20 },
-        { habit_id: 'habit-1', date: '2026-09-19', completed_at: '2026-09-19T23:00:00+07:00', value: 20 },
-      ],
+      completions: [],
       evaluationDate: evalDate,
       timezone: 'Asia/Jakarta',
       totalScheduledToday: 3,
       totalDifficultyPointsToday: 4,
     });
-    expect(mixedMorningAndNight.factor_breakdown.late_hour_score).toBe(50);
+    expect(C5_NO_COMPLETION_FALLBACK).toBe(0.5);
+    expect(noCompletionsFallback.factor_breakdown.late_hour_score).toBe(50);
+  });
+
+  it('preserves zero false-alarm invariant: C1=0 and C2=0 under extreme C3=1, C4=1, C5=1 yields V_i = 0.45 (< 50%)', () => {
+    const evalDate = new Date(2026, 8, 25); // Sept 25, 2026
+    // Habit is 16 days old (14-21 day tier -> C4 = 1.00) and completed all 14 past days at 23:30 WIB (C5 = 1.00)
+    const extremeConsistentHabit: Habit = {
+      ...baseHabit,
+      start_date: '2026-09-09',
+      created_at: '2026-09-09T00:00:00Z',
+    };
+    const completions = [];
+    for (let i = 1; i <= 14; i++) {
+      const d = new Date(evalDate);
+      d.setDate(d.getDate() - i);
+      const dateStr = toDateString(d);
+      completions.push({
+        habit_id: 'habit-1',
+        date: dateStr,
+        completed_at: `${dateStr}T23:30:00+07:00`,
+        value: 20,
+      });
+    }
+
+    const prediction = predictHabitFailureRisk({
+      habit: extremeConsistentHabit,
+      schedules,
+      completions,
+      evaluationDate: evalDate,
+      timezone: 'Asia/Jakarta',
+      totalScheduledToday: 8,
+      totalDifficultyPointsToday: MAX_DAILY_WORKLOAD_POINTS, // C3 = 16/16 = 1.00
+    });
+
+    expect(SAW_WEIGHTS.WORKLOAD + SAW_WEIGHTS.MATURITY + SAW_WEIGHTS.LATE_HOUR).toBeCloseTo(0.45, 5);
+    expect(prediction.factor_breakdown.miss_rate_score).toBe(0);
+    expect(prediction.factor_breakdown.weekday_vulnerability_score).toBe(0);
+    expect(prediction.factor_breakdown.workload_score).toBe(100);
+    expect(prediction.factor_breakdown.maturity_score).toBe(100);
+    expect(prediction.factor_breakdown.late_hour_score).toBe(100);
+    expect(prediction.failure_probability).toBe(45);
+    expect(prediction.failure_probability).toBeLessThan(50);
+  });
+
+  it('guarantees zero morning penalty: completions consistently before 12:00 yield C5 = 0.00', () => {
+    const evalDate = new Date(2026, 8, 25);
+    const morningCompletions = [
+      { habit_id: 'habit-1', date: '2026-09-24', completed_at: '2026-09-24T06:15:00+07:00', value: 20 },
+      { habit_id: 'habit-1', date: '2026-09-23', completed_at: '2026-09-23T08:45:00+07:00', value: 20 },
+      { habit_id: 'habit-1', date: '2026-09-22', completed_at: '2026-09-22T11:59:00+07:00', value: 20 },
+    ];
+
+    const prediction = predictHabitFailureRisk({
+      habit: baseHabit,
+      schedules,
+      completions: morningCompletions,
+      evaluationDate: evalDate,
+      timezone: 'Asia/Jakarta',
+      totalScheduledToday: 3,
+      totalDifficultyPointsToday: 4,
+    });
+
+    expect(prediction.factor_breakdown.late_hour_score).toBe(0);
+  });
+
+  it('computes C5 via per-event averaging: 07:00 (0.00) and 23:00 (1.00) yields 0.50 (not 15:00 -> 0.25)', () => {
+    const evalDate = new Date(2026, 8, 25);
+    const mixedCompletions = [
+      { habit_id: 'habit-1', date: '2026-09-24', completed_at: '2026-09-24T07:00:00+07:00', value: 20 },
+      { habit_id: 'habit-1', date: '2026-09-23', completed_at: '2026-09-23T23:00:00+07:00', value: 20 },
+    ];
+
+    const prediction = predictHabitFailureRisk({
+      habit: baseHabit,
+      schedules,
+      completions: mixedCompletions,
+      evaluationDate: evalDate,
+      timezone: 'Asia/Jakarta',
+      totalScheduledToday: 3,
+      totalDifficultyPointsToday: 4,
+    });
+
+    // (0.00 + 1.00) / 2 = 0.50 (50%), NOT average raw hour 15:00 which would be 0.25 (25%)
+    expect(prediction.factor_breakdown.late_hour_score).toBe(50);
   });
 });
 

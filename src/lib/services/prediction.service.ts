@@ -5,6 +5,7 @@ import { Habit, HabitSchedule } from '@/types/database';
 import {
   predictHabitFailureRisk,
   isHabitEligibleForPrediction,
+  HABIT_DIFFICULTY_POINTS,
   HabitCompletionRecord,
 } from '@/lib/algorithms/prediction';
 import { isHabitScheduledOnDate, toDateString } from '@/lib/algorithms/schedule';
@@ -65,12 +66,8 @@ export class PredictionService {
       }
     });
 
-    // 4. Calculate total daily workload difficulty points
-    const difficultyPointsMap: Record<string, number> = {
-      EASY: 1,
-      MEDIUM: 2,
-      HARD: 3,
-    };
+    // 4. Calculate total daily workload difficulty points using centralized C3 difficulty weights
+    const difficultyPointsMap: Record<string, number> = HABIT_DIFFICULTY_POINTS;
 
     let totalDifficultyPointsToday = 0;
     const uncompletedScheduledHabits: Habit[] = [];
@@ -83,7 +80,7 @@ export class PredictionService {
       const isScheduled = isHabitScheduledOnDate(h, hSchedules, today);
 
       if (isScheduled) {
-        totalDifficultyPointsToday += difficultyPointsMap[h.difficulty] || 2;
+        totalDifficultyPointsToday += difficultyPointsMap[h.difficulty] ?? HABIT_DIFFICULTY_POINTS.MEDIUM;
         if (!isCompleted) {
           uncompletedScheduledHabits.push(h);
         }
